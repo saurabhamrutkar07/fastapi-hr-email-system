@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import rate_limit
 from app.core.rate_limit import limiter
 from app.core.security import get_current_user
+from app.core.masking import can_see_contact_details, hide_in_text, mask
 from app.database.database import get_db
 from app.database.repositories import get_email_stats, list_email_transactions
 from app.models.models import User
@@ -86,7 +87,16 @@ async def get_email_transactions_list(limit: int = Query(50, ge=1, le=100), offs
         f"Successfully retrieved {len(transactions)} email transactions."
     )
 
-    return transactions
+    # Copy each row into the response model and mask the copy: changing the
+    # database object itself could be saved back on the next commit
+    show = can_see_contact_details(current_user)
+    return [
+        EmailTransactionResponse.model_validate(t).model_copy(update={
+            "recipient_email": mask(t.recipient_email, show),
+            "response_details": hide_in_text(t.response_details, t.recipient_email, show),
+        })
+        for t in transactions
+    ]
 
 @router.get("/stats", response_model=EmailStatsResponse)
 async def get_email_stats_summary(
@@ -96,16 +106,16 @@ async def get_email_stats_summary(
 ):
     """
     Dashboard numbers : sent/failed per day for the last `days` days ,
-    their totals and success rate, and how many HR contacts exist. 
-    
-    Example: 
+    their totals and success rate, and how many HR contacts exist.
+
+    Example:
         /email/stats?days=14&tz_offset_minutes=330
 
-    Admins see every user's emails like GET/email/transactions; everyone 
-    else sees only their own. 
+    Admins see every user's emails like GET/email/transactions; everyone
+    else sees only their own.
     """
 
-    filter_user_id = None if current_user.role == 'admin' else current_user.id 
+    filter_user_id = None if current_user.role == 'admin' else current_user.id
     return await get_email_stats(db,days=days,tz_offset_minutes=tz_offset_minutes,user_id=filter_user_id)
 
 
@@ -155,7 +165,7 @@ async def get_email_statuses(
 ):
     """How each of these emails went: PENDING, SUCCESS or FAILED (with the reason)."""
     ids = [i.strip() for i in request_ids.split(",") if i.strip()][:MAX_RECIPIENTS]
-    return await email_statuses(db,current_user.id, ids)
+    return await email_statuses(db, current_user, ids)
 
 
 @router.get("/last-sent")

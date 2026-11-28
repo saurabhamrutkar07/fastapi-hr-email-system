@@ -10,6 +10,8 @@ admins, and everyone else gets MASK in their place.
 Only responses change: the database always keeps the real values.
 """
 
+import re
+
 # Fixed length, so the stars do not reveal how long the real value is
 MASK = "**********"
 
@@ -26,3 +28,12 @@ def mask(value: str | None, show: bool) -> str | None:
     if value is None:
         return None
     return value if show else MASK
+
+
+def hide_in_text(text: str | None, secret: str | None, show: bool) -> str | None:
+    """`text` with every copy of `secret` replaced by MASK, ignoring case.
+    For messages that quote an address, like an SMTP error
+    "{'priya@acme.com': (550, b'No such user')}"."""
+    if show or not text or not secret:
+        return text
+    return re.sub(re.escape(secret), MASK, text, flags=re.IGNORECASE)
