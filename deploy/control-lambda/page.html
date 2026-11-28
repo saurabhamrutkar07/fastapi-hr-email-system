@@ -1,0 +1,140 @@
+<!doctype html>
+<!--
+  ColdReach server switch: the page served by lambda_function.py at GET /.
+  It holds no secrets. The password is typed once and kept in this phone's
+  browser (localStorage); every button sends it to POST /api in a header.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>ColdReach Server</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 420px; margin: 0 auto;
+           padding: 24px 16px; background: #f4f4f5; color: #18181b; }
+    h1 { font-size: 22px; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    #state { font-size: 28px; font-weight: 700; }
+    .running { color: #15803d; } .stopped { color: #b91c1c; } .busy { color: #b45309; }
+    button, input { width: 100%; font-size: 18px; padding: 14px; margin-top: 10px;
+                    border-radius: 10px; border: 1px solid #d4d4d8; box-sizing: border-box; }
+    button { border: none; color: #fff; font-weight: 600; }
+    #start { background: #15803d; } #stop { background: #b91c1c; }
+    #refresh, #logout { background: #52525b; }
+    button:disabled { opacity: 0.5; }
+    #msg { min-height: 24px; }
+  </style>
+</head>
+<body>
+  <h1>ColdReach Server</h1>
+
+  <div class="card" id="login">
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="save" style="background:#2563eb">Unlock</button>
+  </div>
+
+  <div class="card" id="panel" hidden>
+    <div id="state">...</div>
+    <div id="detail"></div>
+    <button id="start">Start</button>
+    <button id="stop">Stop (backup first)</button>
+    <button id="refresh">Refresh</button>
+  </div>
+
+  <p id="msg"></p>
+  <button id="logout" hidden>Forget password on this phone</button>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let pollTimer = null;
+
+    // Send one action to the Lambda. Returns the JSON reply, or null on failure.
+    async function api(action) {
+      const password = localStorage.getItem("controlPassword") || "";
+      let res, data;
+      try {
+        res = await fetch("/api", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Control-Password": password },
+          body: JSON.stringify({ action }),
+        });
+        data = await res.json();
+      } catch (e) {
+        $("msg").textContent = "No answer from the switch. Check the internet and try again.";
+        return null;
+      }
+      if (res.status === 401) { logout("Wrong password"); return null; }
+      if (!data || data.error) {
+        $("msg").textContent = (data && data.error) || "Unexpected reply from the switch.";
+        return null;
+      }
+      return data;
+    }
+
+    // Show the server state, and keep asking every 10 s while it is changing
+    async function refresh() {
+      const data = await api("status");
+      if (!data) {
+        // one failed poll (weak signal) must not stop the polling
+        if (!$("panel").hidden) pollTimer = setTimeout(refresh, 10000);
+        return;
+      }
+      const busy = !(data.state === "stopped" || (data.state === "running" && data.healthy));
+      $("state").textContent = data.state === "running" && !data.healthy ? "starting app..." : data.state;
+      $("state").className = busy ? "busy" : data.state;
+      $("detail").textContent = data.healthy ? "Site is up: saurabhamrutkar.com" : "";
+      $("start").disabled = data.state !== "stopped";
+      $("stop").disabled = data.state !== "running";
+      clearTimeout(pollTimer);
+      if (busy) pollTimer = setTimeout(refresh, 10000);
+    }
+
+    async function run(action, question) {
+      if (question && !confirm(question)) return;
+      $("start").disabled = $("stop").disabled = true;
+      $("msg").textContent = action === "stop" ? "Backing up, then stopping (up to 2 min)..." : "Working...";
+      const data = await api(action);
+      if (data) $("msg").textContent = data.message;
+      refresh();
+    }
+
+    function showPanel() {
+      $("login").hidden = true;
+      $("panel").hidden = $("logout").hidden = false;
+      refresh();
+    }
+
+    function logout(text) {
+      localStorage.removeItem("controlPassword");
+      $("login").hidden = false;
+      $("panel").hidden = $("logout").hidden = true;
+      $("msg").textContent = text || "";
+    }
+
+    // Check the password with one status call before showing the panel
+    async function unlock() {
+      $("login").hidden = true;  // on a wrong password, logout() shows it again
+      $("msg").textContent = "Checking...";
+      if (!(await api("status"))) return;
+      $("msg").textContent = "";
+      showPanel();
+    }
+
+    $("save").onclick = () => {
+      // trim: a pasted password often gets a space at the end
+      const password = $("password").value.trim();
+      if (!password) return;
+      localStorage.setItem("controlPassword", password);
+      $("password").value = "";
+      unlock();
+    };
+    $("start").onclick = () => run("start");
+    $("stop").onclick = () => run("stop", "Back up the database and stop the server?");
+    $("refresh").onclick = refresh;
+    $("logout").onclick = () => logout("Password removed from this phone");
+
+    if (localStorage.getItem("controlPassword")) unlock();
+  </script>
+</body>
+</html>
