@@ -32,7 +32,7 @@ export default function RecipientPicker({ contacts, selected, onChange, lastSent
     })
   }, [available, search, company])
 
-  const emailedOn = (contact) => lastSent[contact.email.toLowerCase()]
+  const emailedOn = (contact) => lastSent[contact.id]
   const full = selected.size >= MAX_RECIPIENTS
 
   function toggle(contact) {

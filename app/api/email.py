@@ -169,12 +169,13 @@ async def get_email_statuses(
 
 
 @router.get("/last-sent")
-async def get_last_sent(current_user: User = Depends(get_current_user),db: AsyncSession = Depends(get_db)) -> dict[str, str]:
+async def get_last_sent(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[int, str]:
     """
-    When the user last emailed each address successfully, so the Send
-    page can say "Emailed on 20 Oct": { "hr@company.com": "2026-10-20T..." }
+    When the user last emailed each contact successfully, so the Send page
+    can say "Emailed on 20 Oct": { "12": "2026-10-20T..." }, keyed by contact
+    id because non-admins only see masked emails.
     """
-    return await last_sent(db,current_user.id)
+    return await last_sent(db, current_user.id)
 
 
 
