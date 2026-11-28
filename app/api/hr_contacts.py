@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.database import get_db
 from app.core.security import get_current_user, require_admin
+from app.models.models import User
 
 
 from app.services.hr_contact_excel_service import (
@@ -181,14 +182,20 @@ async def upload_hr_contacts_file(
 
 
 @router.post("/add", status_code=status.HTTP_201_CREATED)
-async def add_hr_contact_v2(payload: AddFreshContactRequest, db: AsyncSession = Depends(get_db)):
+async def add_hr_contact_v2(
+    payload: AddFreshContactRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """
     Adds a single HR contact into `hr_contacts_v2`. Any signed-in user may
     add one (the router requires a login); contacts are shared by everyone.
-    Bulk add and file upload stay admin-only.
+    Bulk add and file upload stay admin-only. When the email or phone
+    already belongs to a contact, the reply describes that contact, so its
+    email is masked for non-admins (app/core/masking.py).
     """
     # `db` always goes first: service -> repository use this same session
-    return await create_fresh_contact(db, payload)
+    return await create_fresh_contact(db, payload, current_user)
 
 
 @router.post("/bulk-add", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
@@ -201,14 +208,17 @@ async def bulk_add_hr_contacts_v2(payload: BulkAddFreshContactsRequest, db: Asyn
 
 
 @router.get("/list", response_model=List[FreshContactResponse])
-async def get_hr_contacts_v2(db: AsyncSession = Depends(get_db)):
+async def get_hr_contacts_v2(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """
     Retrieves all HR contacts from `hr_contacts_v2`, including their full
     `hr_contact_emails` and `hr_contact_phones` lists. Any signed-in user
-    can view them; sending still requires SMTP credentials. Search,
-    filters and paging run in the UI.
+    can view them, but emails and phone numbers are shown only to admins
+    (app/core/masking.py). Search, filters and paging run in the UI.
     """
-    return await list_fresh_contacts(db)
+    return await list_fresh_contacts(db, current_user)
 
 
 @router.put("/{contact_id}", dependencies=[Depends(require_admin)])

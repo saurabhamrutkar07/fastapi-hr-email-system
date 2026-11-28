@@ -12,11 +12,12 @@ Coordinates business logic for:
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.masking import can_see_contact_details, mask
 from app.schemas.fresh_contacts import AddFreshContactRequest, BulkAddFreshContactsRequest
 from app.database.repositories import add_fresh_hr_contact, add_fresh_hr_contact_bulk, delete_fresh_hr_contact ,get_all_fresh_recruiters, update_fresh_hr_contact
 
 
-async def create_fresh_contact(db: AsyncSession,payload: AddFreshContactRequest):
+async def create_fresh_contact(db: AsyncSession, payload: AddFreshContactRequest, viewer):
     """
     Business Logic: Inserts a single fresh HR contact into `hr_contacts_v2`.
 
@@ -27,6 +28,7 @@ async def create_fresh_contact(db: AsyncSession,payload: AddFreshContactRequest)
     make the response say what actually happened, instead of always
     claiming "added successfully".
     """
+    show = can_see_contact_details(viewer)
     contact, is_new_contact = await add_fresh_hr_contact(db,payload)
     return {
         "status": "success",
@@ -36,7 +38,7 @@ async def create_fresh_contact(db: AsyncSession,payload: AddFreshContactRequest)
             else "Contact already existed -- new emails/phones (if any) were merged into it"
         ),
         "contact_id": contact.id,
-        "email": contact.email,
+        "email": mask(contact.email, show),
         "merged": not is_new_contact,
     }
 
@@ -66,26 +68,27 @@ async def create_fresh_contacts_bulk(db: AsyncSession,payload: BulkAddFreshConta
     }
 
 
-async def list_fresh_contacts(db: AsyncSession):
+async def list_fresh_contacts(db: AsyncSession, viewer):
     """
     Business Logic: Fetches and formats all recruiter contacts from
     `hr_contacts_v2`, along with their full email list (`hr_contact_emails`)
     and phone list (`hr_contact_phones`). The UI searches, filters and 
     pages this list itself.
     """
+    show = can_see_contact_details(viewer)
     recruiters = await get_all_fresh_recruiters(db)
     return [
         {
             "id": r.id,
             "name": r.name,
-            "email": r.email,
+            "email": mask(r.email, show),
             "title": r.title,
             "company": r.company,
-            "phone": r.phone,
+            "phone": mask(r.phone, show),
             "created_at": r.created_at,
             "emails": [
                 {
-                    "email": e.email,
+                    "email": mask(e.email, show),
                     "is_primary": e.is_primary,
                     "is_verified": e.is_verified,
                 }
@@ -93,7 +96,7 @@ async def list_fresh_contacts(db: AsyncSession):
             ],
             "phones": [
                 {
-                    "phone": p.phone,
+                    "phone": mask(p.phone, show),
                     "is_primary": p.is_primary,
                 }
                 for p in r.phones

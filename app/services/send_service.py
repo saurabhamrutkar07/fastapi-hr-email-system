@@ -20,13 +20,14 @@ import uuid
 from email.utils import make_msgid
 
 from fastapi import BackgroundTasks,HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.encryption import decrypt_value
 from app.core.mailer import send_email
+from app.core.masking import can_see_contact_details, hide_in_text, mask
 from app.database.database import AsyncSessionLocal
-from app.models.models import AdminTestMode, EmailSendDetail, EmailTransaction,HRContactsV2,User,UserEmailTemplate,UserResume,UserSenderProfile
+from app.models.models import AdminTestMode, EmailSendDetail, EmailTransaction, HRContactEmail, HRContactsV2, User, UserEmailTemplate, UserResume, UserSenderProfile
 from app.schemas.sending import SendEmailsRequest
 from app.services.cold_email_service import(
     classify_email_exception,
@@ -135,10 +136,11 @@ async def preview_email(db: AsyncSession, user:User, contact_id:int, template_id
     [contact] = await get_contacts(db, [contact_id])
 
     subject, body = render_email(template,build_context(user, profile, contact))
+    show = can_see_contact_details(user)
     return {
         "contact_id": contact.id, 
         "to_name": contact.name,
-        "to_email": contact.email,
+        "to_email": mask(contact.email, show),
         "company": contact.company,
         "subject": subject,
         "body": body,
@@ -210,11 +212,12 @@ async def queue_emails(db: AsyncSession,user:User, payload: SendEmailsRequest, b
         resume_name=attachment_name(user),             
     )
 
+    show = can_see_contact_details(user)
     return {
         "total": len(jobs),
         "test_mode": allowed is not None,
         "items": [
-            {"contact_id" : j["contact"].id, "name":j["contact"].name, "email": j["contact"].email, "request_id": j["request_id"]}
+            {"contact_id" : j["contact"].id, "name":j["contact"].name, "email": mask(j["contact"].email, show), "request_id": j["request_id"]}
             for j in jobs
         ],
     }
@@ -302,12 +305,13 @@ async def record_outcome(user_id: int, job: dict, status: str, error_code: str |
         await session.commit()
 
 
-async def email_statuses(db: AsyncSession,user_id:int, request_ids: list[str])-> list[dict]:
-    """How each queued email went; PENDING while it hasn't been tried yet."""
-    
+async def email_statuses(db: AsyncSession, user: User, request_ids: list[str]) -> list[dict]:
+    """How each queued email went; PENDING while it hasn't been tried yet.
+    An SMTP error can quote the HR address, so non-admins get it masked."""
+    show = can_see_contact_details(user)
     result = await db.execute(
         select(EmailTransaction).where(
-            EmailTransaction.user_id == user_id,
+            EmailTransaction.user_id == user.id,
             EmailTransaction.request_id.in_(request_ids),
         )
     )
@@ -318,17 +322,38 @@ async def email_statuses(db: AsyncSession,user_id:int, request_ids: list[str])->
             "request_id": request_id,
             "status": done[request_id].status if request_id in done else "PENDING",
             "error_code": done[request_id].error_code if request_id in done else None,
-            "response_details": done[request_id].response_details if request_id in done else None,
+            "response_details": (
+                hide_in_text(done[request_id].response_details, done[request_id].recipient_email, show)
+                if request_id in done else None
+            ),
         }
-            for request_id in request_ids
-        ]
+        for request_id in request_ids
+    ]
 
 
-async def last_sent(db: AsyncSession, user_id: int) -> dict[str, str]:
-    """{ recipient email (lower-case): when this user last emailed it successfully }"""
-    result = await db.execute(
-        select(func.lower(EmailTransaction.recipient_email), func.max(EmailTransaction.created_at))
+async def last_sent(db: AsyncSession, user_id: int) -> dict[int, str]:
+    """{ contact id: when this user last emailed that contact successfully }.
+    Matched here on the server, because the browser only gets masked emails.
+    A contact can have several emails, so every one of them is checked."""
+    # 1. When this user last emailed each address successfully
+    sent = (
+        select(
+            func.lower(EmailTransaction.recipient_email).label("email"),
+            func.max(EmailTransaction.created_at).label("sent_at"),
+        )
         .where(EmailTransaction.user_id == user_id, EmailTransaction.status == "SUCCESS")
         .group_by(func.lower(EmailTransaction.recipient_email))
+        .subquery()
     )
-    return {email: sent_at.isoformat() for email, sent_at in result.all()}
+    # 2. Every email of every contact: the primary one and the extra ones
+    addresses = union(
+        select(HRContactsV2.id.label("contact_id"), func.lower(HRContactsV2.email).label("email")),
+        select(HRContactEmail.contact_id, func.lower(HRContactEmail.email)),
+    ).subquery()
+    # 3. Match them, keeping the latest date per contact
+    result = await db.execute(
+        select(addresses.c.contact_id, func.max(sent.c.sent_at))
+        .join(sent, sent.c.email == addresses.c.email)
+        .group_by(addresses.c.contact_id)
+    )
+    return {contact_id: sent_at.isoformat() for contact_id, sent_at in result.all()}

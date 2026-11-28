@@ -125,10 +125,10 @@ async def test_send_without_an_active_resume_gives_a_clear_message(client, ready
 
 
 # ---------------------------------------------------------------- after sending
-async def test_last_sent_lists_delivered_addresses(client, ready):
+async def test_last_sent_lists_delivered_contacts(client, ready):
     await client.post("/email/send", headers=ready["h"], json=send_body(ready, "ok1", "bad"))
     r = await client.get("/email/last-sent", headers=ready["h"])
-    assert set(r.json()) == {"priya@zoho.com"}
+    assert set(r.json()) == {str(ready["contacts"]["ok1"])}      # keyed by contact id, never by email
 
 
 async def test_history_filter_and_detail(client, ready):

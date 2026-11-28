@@ -29,7 +29,7 @@ async def test_user_adds_a_contact_and_everyone_sees_it(client, user, other_user
     contacts = await all_contacts(client, other_user)
     assert len(contacts) == 1
     assert len(contacts[0]["emails"]) == 2            # the extra email is kept
-    assert contacts[0]["phone"] == "9876500001"
+    assert contacts[0]["phone"] == "**********"          # users never see HR phone numbers
 
 
 async def test_add_rejects_bad_input(client, user):

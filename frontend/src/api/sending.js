@@ -35,6 +35,6 @@ export const sendApi = {
   status: (requestIds) =>
     api.get('/email/status', { params: { request_ids: requestIds.join(',') } }).then((res) => res.data),
 
-  // { 'hr@company.com': '2026-10-25' }: the day each address was last emailed successfully
+  // { '12': '2026-10-25' }: when each contact (by id) was last emailed successfully
   lastSent: () => api.get('/email/last-sent').then((res) => res.data),
 }

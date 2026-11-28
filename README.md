@@ -28,6 +28,7 @@ from their own Gmail account.
 - One shared contact list; a contact can have several emails and phone numbers
 - Search, company filter, paging
 - Admins can edit, delete and import contacts from Excel / CSV / ODS
+- HR emails and phone numbers are shown only to admins; every other role gets `**********` from the API itself, and sending works by contact id
 
 **Sending emails**
 - Each user connects their own Gmail with an app password (stored encrypted)
@@ -103,7 +104,7 @@ npm run dev
 ## Tests and CI
 
 ```bash
-pytest            # 110 tests, needs TEST_DATABASE_URL pointing at a database whose name ends in _test
+pytest            # 118 tests, needs TEST_DATABASE_URL pointing at a database whose name ends in _test
 cd frontend && npm run lint && npm run build
 ```
 

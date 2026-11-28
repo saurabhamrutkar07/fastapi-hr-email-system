@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.models import EmailSendDetail, EmailTransaction, User
+from app.core.masking import can_see_contact_details, hide_in_text, mask
 
 
 def visible_to(query, user: User):
@@ -26,27 +27,27 @@ def visible_to(query, user: User):
     return query
 
 
-def filtered(query, status_filter: str | None, q: str, days: int | None):
-    """The History filters: SUCCESS / FAILED, words in the recipient, company or subject, last N days."""
+def filtered(query, status_filter: str | None, q: str, days: int | None, search_emails: bool):
+    """The History filters: SUCCESS / FAILED, words in the contact, company or subject, last N days.
+    Only admins also search the recipient address: a user who sees it masked
+    could otherwise guess it letter by letter from which searches still match."""
     if status_filter:
         query = query.where(EmailTransaction.status == status_filter)
     if days:
         query = query.where(EmailTransaction.created_at >= datetime.now(timezone.utc) - timedelta(days=days))
     if q:
         like = f"%{q}%"
-        query = query.where(or_(
-            EmailTransaction.recipient_email.ilike(like),
-            EmailSendDetail.contact_name.ilike(like),
-            EmailSendDetail.company.ilike(like),
-            EmailSendDetail.subject.ilike(like),
-        ))
+        columns = [EmailSendDetail.contact_name, EmailSendDetail.company, EmailSendDetail.subject]
+        if search_emails:
+            columns.append(EmailTransaction.recipient_email)
+        query = query.where(or_(*(column.ilike(like) for column in columns)))
     return query
 
 
-def to_item(transaction: EmailTransaction, detail: EmailSendDetail | None, sender: User | None) -> dict:
+def to_item(transaction: EmailTransaction, detail: EmailSendDetail | None, sender: User | None, show: bool) -> dict:
     return {
         "request_id": transaction.request_id,
-        "recipient_email": transaction.recipient_email,
+        "recipient_email": mask(transaction.recipient_email, show),
         "status": transaction.status,
         "error_code": transaction.error_code,
         "created_at": transaction.created_at,
@@ -59,11 +60,12 @@ def to_item(transaction: EmailTransaction, detail: EmailSendDetail | None, sende
 
 async def list_history(db: AsyncSession,user: User, status_filter: str | None, q: str, days: int | None, limit: int, offset: int) -> dict:
     """One page of emails plus how many match the filters in total (for "Page 2 of 7")."""
+    show = can_see_contact_details(user)
     rows_query = filtered(
         visible_to(select(EmailTransaction, EmailSendDetail, User), user).outerjoin(User, User.id == EmailTransaction.user_id),
-        status_filter, q, days,
+        status_filter, q, days, show,
     )
-    count_query = filtered(visible_to(select(func.count()).select_from(EmailTransaction), user), status_filter, q, days)
+    count_query = filtered(visible_to(select(func.count()).select_from(EmailTransaction), user), status_filter, q, days, show)
 
     total = await db.scalar(count_query)
     result = await db.execute(
@@ -71,11 +73,12 @@ async def list_history(db: AsyncSession,user: User, status_filter: str | None, q
     )
     rows = result.all()
 
-    return {"total": total, "items": [to_item(*row) for row in rows]}
+    return {"total": total, "items": [to_item(*row, show) for row in rows]}
 
 
 async def get_history_item(db: AsyncSession,user: User, request_id: str) -> dict:
     """One email with its full content, or 404 (also for someone else's, unless admin)."""
+    show = can_see_contact_details(user)
     query = visible_to(select(EmailTransaction, EmailSendDetail, User), user).outerjoin(User, User.id == EmailTransaction.user_id)
     result = await db.execute(query.where(EmailTransaction.request_id == request_id))
     row = result.first()
@@ -85,8 +88,8 @@ async def get_history_item(db: AsyncSession,user: User, request_id: str) -> dict
 
     transaction, detail, sender = row
     return {
-        **to_item(transaction, detail, sender),
-        "response_details": transaction.response_details,
+        **to_item(transaction, detail, sender, show),
+        "response_details": hide_in_text(transaction.response_details, transaction.recipient_email, show),
         "body": detail.body if detail else None,
         "template_name": detail.template_name if detail else None,
         "resume_version": detail.resume_version if detail else None,
