@@ -12,8 +12,11 @@ from datetime import datetime, time, timedelta, timezone
 from sqlalchemy import select, desc, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from app.core.company_names import clean_company_name, company_key
 
 from app.models.models import (
+    Company,
     HRContactsV2,
     HRContactEmail,
     HRContactPhone,
@@ -180,6 +183,33 @@ async def find_existing_contact_by_email_or_phone(
     return None
 
 
+async def get_or_create_company(session: AsyncSession, name: str | None) -> int | None:
+    """
+    The id of the company with this name, saving it first if it is new.
+    None when the name is blank. "TCS Pvt Ltd" finds the "TCS" row
+    (app/core/company_names.py).
+
+    If two requests add the same new company at the same moment, the
+    unique name_key lets only one insert in; ON CONFLICT DO NOTHING makes
+    the other skip quietly and read that row, instead of failing.
+    """
+    name = clean_company_name(name)
+    key = company_key(name) if name else ""
+    if not key:
+        return None
+
+    find = select(Company.id).where(Company.name_key == key)
+    company_id = await session.scalar(find)
+    if company_id is None:
+        await session.execute(
+            pg_insert(Company)
+            .values(name=name, name_key=key)
+            .on_conflict_do_nothing(index_elements=["name_key"])
+        )
+        company_id = await session.scalar(find)
+    return company_id
+
+
 # -----------------------------------------------------------------------------
 # Recruiter & HR Contact Queries
 # -----------------------------------------------------------------------------
@@ -246,6 +276,7 @@ async def add_fresh_hr_contact(session: AsyncSession,payload) -> tuple[HRContact
             email=emails[0],
             title=payload.title,
             company=payload.company_name,
+            company_id=await get_or_create_company(session, payload.company_name),
             phone=phones[0] if phones else None,
         )
         session.add(hr)
@@ -311,6 +342,7 @@ async def add_fresh_hr_contact_bulk(session: AsyncSession,payloads: list) -> dic
                 email=emails[0],
                 title=payload.title,
                 company=payload.company_name,
+                company_id=await get_or_create_company(session, payload.company_name),
                 phone=phones[0] if phones else None,
             )
             session.add(hr)
@@ -469,6 +501,7 @@ async def update_fresh_hr_contact(session: AsyncSession,contact_id: int, payload
     contact.name = payload.name
     contact.title = payload.title
     contact.company = payload.company_name
+    contact.company_id = await get_or_create_company(session, payload.company_name)
     contact.email = emails[0]
     contact.phone = phones[0] if phones else None
 

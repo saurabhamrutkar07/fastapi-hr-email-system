@@ -232,6 +232,24 @@ class HRContacts(Base):
     )
 
 
+class Company(Base):
+    """
+    One row per real company, so "TCS", "tcs " and "TCS Pvt Ltd" are the
+    same company. Contacts (and later jobs) point here by company_id.
+
+    name:       how it is shown, the first spelling we saw
+    name_key:   the cleaned name used for matching (app/core/company_names.py),
+                unique, so the same company can't be saved twice
+    """
+
+    __tablename__ = "companies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), nullable=False)
+    name_key = Column(String(150), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class HRContactsV2(Base):
     """
     Fresh HR Contacts Table (v2).
@@ -276,6 +294,15 @@ class HRContactsV2(Base):
     company = Column(
         String,
         nullable=True
+    )
+
+    # The company this contact works at (companies table). The `company`
+    # text above stays until everything reads company_id (expand/contract)
+    company_id = Column(
+        Integer,
+        ForeignKey("companies.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
     )
 
     # Existing column - kept for backward compatibility

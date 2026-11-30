@@ -22,6 +22,7 @@ from app.models.models import (
 # )
 
 from app.schemas.hr_contacts_excel import ExcelContact
+from app.database.repositories import get_or_create_company
 
 
 # ============================================================
@@ -862,6 +863,7 @@ async def save_contacts(
                         email=primary_email,
                         phone=primary_phone,
                         company=contact_data.company,
+                        company_id=await get_or_create_company(db, contact_data.company),
                         title=contact_data.position,
                     )
 
