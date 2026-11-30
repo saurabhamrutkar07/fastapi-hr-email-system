@@ -28,6 +28,7 @@ from app.api.users import router as users_router
 from app.api.sender_profiles import router as sender_profiles_router
 from app.api.test_mode import router as test_mode_router
 from app.api.health import router as health_router
+from app.api.jobs import router as jobs_router
 
 
 # ============================================================
@@ -216,4 +217,10 @@ app.include_router(
 
 # GET /health (no login): is the app and its database up?
 app.include_router(health_router, tags=["Health"])
+
+app.include_router(
+    jobs_router,
+    prefix="/jobs",
+    tags=["Jobs"],
+)
 

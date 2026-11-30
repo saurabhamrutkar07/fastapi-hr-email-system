@@ -1,0 +1,77 @@
+"""
+Job openings API (app/api/jobs.py). Every route needs a signed-in user.
+
+- GET    /jobs                  jobs I may see (?status=open|closed|pending|rejected, ?company_id=)
+- GET    /jobs/{id}             one job
+- POST   /jobs                  add a job: pending until an admin approves; an admin's is approved
+- PUT    /jobs/{id}             edit: my own pending job, or any job for an admin
+- DELETE /jobs/{id}             delete: same rule as edit
+- POST   /jobs/{id}/approve     admins only
+- POST   /jobs/{id}/reject      admins only, with a reason
+- POST   /jobs/{id}/close       admins only
+
+The rules themselves live in app/services/job_service.py.
+"""
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import get_current_user, require_admin
+from app.database.database import get_db
+from app.models.models import User
+from app.schemas.jobs import JobRequest, JobResponse, RejectRequest
+from app.services import job_service
+
+router = APIRouter(dependencies=[Depends(get_current_user)])
+
+
+@router.get("", response_model=list[JobResponse])
+async def list_jobs(
+    status_filter: Literal["open", "closed", "pending", "rejected"] = Query("open", alias="status"),
+    company_id: Optional[int] = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Newest first. Pending and rejected show only my own jobs (all of them for admins)."""
+    return await job_service.list_jobs(db, current_user, status_filter, company_id, limit, offset)
+
+
+@router.get("/{job_id}", response_model=JobResponse)
+async def get_job(job_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    return await job_service.get_job(db, job_id, current_user)
+
+
+@router.post("", response_model=JobResponse, status_code=status.HTTP_201_CREATED)
+async def add_job(payload: JobRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    return await job_service.create_job(db, payload, current_user)
+
+
+@router.put("/{job_id}", response_model=JobResponse)
+async def edit_job(job_id: int, payload: JobRequest, current_user: User = Depends(get_current_user),
+                   db: AsyncSession = Depends(get_db)):
+    return await job_service.update_job(db, job_id, payload, current_user)
+
+
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_job(job_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    await job_service.delete_job(db, job_id, current_user)
+
+
+# ---------------------------------------------------------------- admins only
+@router.post("/{job_id}/approve", response_model=JobResponse)
+async def approve_job(job_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    return await job_service.approve_job(db, job_id, admin)
+
+
+@router.post("/{job_id}/reject", response_model=JobResponse)
+async def reject_job(job_id: int, payload: RejectRequest, admin: User = Depends(require_admin),
+                     db: AsyncSession = Depends(get_db)):
+    return await job_service.reject_job(db, job_id, payload.reason, admin)
+
+
+@router.post("/{job_id}/close", response_model=JobResponse)
+async def close_job(job_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    return await job_service.close_job(db, job_id, admin)

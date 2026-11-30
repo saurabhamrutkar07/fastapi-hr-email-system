@@ -250,6 +250,39 @@ class Company(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class Job(Base):
+    """
+    A job opening at a company, added by any user and shown to everyone
+    once an admin approves it.
+
+    status:      pending -> approved -> closed, or pending -> rejected
+    expires_at:  approved_at + 30 days; after it the job counts as closed
+                 (the list query checks the time, no nightly job needed)
+    """
+
+    __tablename__ = "jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+
+    title = Column(String(200), nullable=False)
+    location = Column(String(100), nullable=True)
+    experience = Column(String(50), nullable=True)      # e.g. "2-4 years"
+    description = Column(Text, nullable=True)           # the JD
+    source_url = Column(String(500), nullable=True)     # where the opening was seen
+
+    status = Column(String(20), nullable=False, default="pending", server_default="pending", index=True)
+
+    submitted_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    reviewed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    reject_reason = Column(String(300), nullable=True)
+
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class HRContactsV2(Base):
     """
     Fresh HR Contacts Table (v2).
