@@ -3,10 +3,12 @@ import { jobsApi } from '../api/jobs'
 import { useAuth } from '../auth/context'
 import Alert from '../components/Alert'
 import Button from '../components/Button'
+import ConfirmDialog from '../components/ConfirmDialog'
 import Icon from '../components/Icon'
 import Input from '../components/Input'
 import JobCard from '../components/jobs/JobCard'
 import JobForm from '../components/jobs/JobForm'
+import RejectForm from '../components/jobs/RejectForm'
 import Modal from '../components/Modal'
 import Select from '../components/Select'
 import useApi from '../hooks/useApi'
@@ -19,6 +21,28 @@ function tabsFor(isAdmin) {
         { id: 'pending', label: isAdmin ? 'Pending review' : 'My pending' },
         { id: 'rejected', label: isAdmin ? 'Rejected' : 'My rejected' },
     ]
+}
+
+// The "Are you sure?" popups for the card buttons. Reject has its own form (RejectForm)
+const CONFIRMS = {
+    approve: (job) => ({
+        title: 'Approve this job?',
+        message: `${job.title} at ${job.company} goes live for every user and closes by itself in 30 days.`,
+        confirmLabel: 'Approve', variant: 'primary', note: null,
+        run: () => jobsApi.approve(job.id), done: 'Job approved. Everyone can see it now.',
+    }),
+    close: (job) => ({
+        title: 'Close this job?',
+        message: `${job.title} at ${job.company} moves to the Closed tab before its 30 days are over.`,
+        confirmLabel: 'Close job', variant: 'danger', note: "A closed job can't be opened again.",
+        run: () => jobsApi.close(job.id), done: 'Job closed.',
+    }),
+    delete: (job) => ({
+        title: 'Delete this job?',
+        message: `${job.title} at ${job.company} will be removed for everyone.`,
+        confirmLabel: 'Delete', variant: 'danger', note: undefined,
+        run: () => jobsApi.remove(job.id), done: 'Job deleted.',
+    }),
 }
 
 // What an empty tab says
@@ -38,6 +62,9 @@ export default function JobsPage() {
     const [formFor, setFormFor] = useState(null)
     // Goes up after every change, so the list below loads again
     const [version, setVersion] = useState(0)
+    // The card button waiting in a popup: { kind: 'approve' | 'reject' | 'close' | 'delete', job }
+    const [acting, setActing] = useState(null)
+    const confirm = acting && acting.kind !== 'reject' ? CONFIRMS[acting.kind](acting.job) : null
 
     function changeTab(id) {
         setNotice('')
@@ -63,6 +90,36 @@ export default function JobsPage() {
             setTab('open')
         }
         setVersion((v) => v + 1)
+    }
+
+    // After approve / reject / close / delete: close the popup, say what happened, load the list again
+    function handleDone(message) {
+        setActing(null)
+        setNotice(message)
+        setVersion((v) => v + 1)
+    }
+
+    // The buttons on one card. The backend checks the same rules, these only hide what would fail
+    function actionsFor(job) {
+        const button = (kind, label, icon, variant = 'secondary') => (
+            <Button key={kind} variant={variant} onClick={() => { setNotice(''); setActing({ kind, job }) }}>
+                {icon && <Icon name={icon} />}
+                {label}
+            </Button>
+        )
+        const editButton = (
+            <Button key="edit" variant="secondary" onClick={() => openForm(job)}>
+                <Icon name="edit" />
+                Edit
+            </Button>
+        )
+        if (isAdmin) {
+            if (job.status === 'pending') return [editButton, button('reject', 'Reject…'), button('approve', 'Approve', 'check', 'primary')]
+            if (job.status === 'approved') return [editButton, button('close', 'Close')]
+            return [button('delete', 'Delete', 'trash')]
+        }
+        if (job.submitted_by_me && job.status === 'pending') return [editButton, button('delete', 'Delete', 'trash')]
+        return null
     }
 
     return (
@@ -99,10 +156,10 @@ export default function JobsPage() {
                 ))}
             </div>
 
-                        <Alert tone="success">{notice}</Alert>
+            <Alert tone="success">{notice}</Alert>
 
             {/* key: a new tab, or a change, mounts a fresh list, which loads that tab's jobs */}
-            <JobsTab key={`${tab}-${version}`} status={tab} />
+            <JobsTab key={`${tab}-${version}`} status={tab} actionsFor={actionsFor} />
 
             <Modal
                 open={Boolean(formFor)}
@@ -112,12 +169,34 @@ export default function JobsPage() {
             >
                 <JobForm job={formFor?.job} isAdmin={isAdmin} onSaved={handleSaved} onCancel={() => setFormFor(null)} />
             </Modal>
+
+            <Modal open={Boolean(confirm)} onClose={() => setActing(null)} title={confirm?.title}>
+                {confirm && (
+                    <ConfirmDialog
+                        message={confirm.message}
+                        confirmLabel={confirm.confirmLabel}
+                        variant={confirm.variant}
+                        note={confirm.note}
+                        onConfirm={async () => {
+                            await confirm.run()
+                            handleDone(confirm.done)
+                        }}
+                        onCancel={() => setActing(null)}
+                    />
+                )}
+            </Modal>
+
+            <Modal open={acting?.kind === 'reject'} onClose={() => setActing(null)} title="Reject this job?">
+                {acting?.kind === 'reject' && (
+                    <RejectForm job={acting.job} onRejected={() => handleDone('Job rejected.')} onCancel={() => setActing(null)} />
+                )}
+            </Modal>
         </div>
     )
 }
 
 // One tab: loads its jobs, then search and a company filter work on them in the browser
-function JobsTab({ status }) {
+function JobsTab({ status, actionsFor }) {
     const jobs = useApi(() => jobsApi.list(status))
     const [search, setSearch] = useState('')
     const [company, setCompany] = useState('')
@@ -183,7 +262,7 @@ function JobsTab({ status }) {
             ) : (
                 <div className="flex flex-col gap-3">
                     {matches.map((job) => (
-                        <JobCard key={job.id} job={job} />
+                        <JobCard key={job.id} job={job} actions={actionsFor(job)} />
                     ))}
                 </div>
             )}
