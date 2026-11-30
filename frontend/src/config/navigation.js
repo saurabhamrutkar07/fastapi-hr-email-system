@@ -5,6 +5,7 @@ export const NAV_GROUPS = [
         items : [
             {to: '/', label: 'Dashboard', icon: 'home'},
             {to: '/contacts', label: 'HR Contacts', icon: 'users'},
+            {to: '/jobs', label: 'Jobs', icon: 'briefcase'},
             {to: '/send', label:'Send Email', icon: 'send'},
             {to: '/history', label: 'History', icon: 'clock'},
         ],
@@ -35,4 +36,4 @@ export const BOTTOM_NAV = [
 ]
 
 // Pages reached through "More" - used to highlight the More button
-export const MORE_PATHS = ['/templates','/resumes','/settings','/admin']
+export const MORE_PATHS = ['/jobs','/templates','/resumes','/settings','/admin']
