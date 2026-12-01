@@ -44,7 +44,9 @@ class RejectRequest(BaseSchema):
 
 
 class JobResponse(BaseModel):
-    """One job. `status` is "closed" also once its 30 days have passed."""
+    """One job. `status` is "closed" also once its 30 days have passed.
+    `hr_count`: how many HR contacts are saved for its company.
+    `emailed_count`: how many HRs the viewer has emailed for this job."""
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -61,3 +63,5 @@ class JobResponse(BaseModel):
     expires_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     submitted_by_me: bool
+    hr_count: int = 0             # HR contacts saved for this company
+    emailed_count: int = 0        # of those, how many I have emailed for this job

@@ -21,6 +21,10 @@ const VARIABLES = [
   { label: 'Your email', code: '{{ email }}' },
   { label: 'Your phone', code: '{{ contact_number }}' },
   { label: 'LinkedIn', code: '{{ linkedin_url }}' },
+  // Filled only when sending from a job's card on the Jobs page, empty otherwise
+  { label: 'Job title', code: '{{ job_title }}' },
+  { label: 'Job location', code: '{{ job_location }}' },
+  { label: 'Job experience', code: '{{ job_experience }}' },
 ]
 
 const STARTER = `Hi {{ hr_name }},

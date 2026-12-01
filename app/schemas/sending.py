@@ -78,6 +78,7 @@ class EmailPreviewRequest(BaseSchema):
     contact_id : int 
     template_id : int 
     sender_profile_id : int 
+    job_id : Optional[int] = None
 
 
 class EmailPreviewResponse(BaseModel):
@@ -94,6 +95,7 @@ class SendEmailsRequest(BaseSchema):
     contact_ids : List[int] = Field(..., min_length=1, max_length=MAX_RECIPIENTS)
     template_id : int 
     sender_profile_id : int 
+    job_id : Optional[int] = Field(None, description="The open job these emails are for (from the Jobs page)")
 
     @field_validator("contact_ids")
     @classmethod

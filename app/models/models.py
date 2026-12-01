@@ -549,6 +549,9 @@ class EmailTransaction(Base):
         server_default=func.now()
     )
 
+    # The job opening this email was sent for, if any (Jobs page -> Send)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+
     user = relationship("User", back_populates="email_transactions")
 
 class RevokedRefreshToken(Base):

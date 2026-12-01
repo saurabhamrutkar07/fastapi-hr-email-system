@@ -20,7 +20,7 @@ from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.repositories import get_or_create_company
-from app.models.models import Company, Job, User
+from app.models.models import Company, EmailTransaction, HRContactsV2, Job, User
 
 OPEN_FOR = timedelta(days=30)
 DAILY_LIMIT = 20
@@ -42,7 +42,7 @@ def shown_status(job: Job, at: datetime) -> str:
     return job.status
 
 
-def to_response(job: Job, company: str, viewer: User, at: datetime) -> dict:
+def to_response(job: Job, company: str, viewer: User, at: datetime, hr_count: int, emailed_count: int) -> dict:
     return {
         "id": job.id, "company_id": job.company_id, "company": company,
         "title": job.title, "location": job.location, "experience": job.experience,
@@ -50,7 +50,39 @@ def to_response(job: Job, company: str, viewer: User, at: datetime) -> dict:
         "status": shown_status(job, at), "reject_reason": job.reject_reason,
         "approved_at": job.approved_at, "expires_at": job.expires_at,
         "created_at": job.created_at, "submitted_by_me": job.submitted_by == viewer.id,
+        "hr_count": hr_count,
+        "emailed_count": emailed_count,
     }
+
+
+async def hr_counts(db: AsyncSession, company_ids: set[int]) -> dict[int, int]:
+    """How many HR contacts each of these companies has, for all of them in
+    one query (not one query per job)."""
+    if not company_ids:
+        return {}
+    rows = await db.execute(
+        select(HRContactsV2.company_id, func.count())
+        .where(HRContactsV2.company_id.in_(company_ids))
+        .group_by(HRContactsV2.company_id)
+    )
+    return dict(rows.all())
+
+
+async def emailed_counts(db: AsyncSession, viewer: User, job_ids: set[int]) -> dict[int, int]:
+    """How many different HRs this person has emailed successfully for
+    each of these jobs (their own emails only, admins too)."""
+    if not job_ids:
+        return {}
+    rows = await db.execute(
+        select(EmailTransaction.job_id, func.count(func.distinct(func.lower(EmailTransaction.recipient_email))))
+        .where(
+            EmailTransaction.job_id.in_(job_ids),
+            EmailTransaction.user_id == viewer.id,
+            EmailTransaction.status == "SUCCESS",
+        )
+        .group_by(EmailTransaction.job_id)
+    )
+    return dict(rows.all())
 
 
 def visible_to(viewer: User):
@@ -82,7 +114,12 @@ async def list_jobs(db: AsyncSession, viewer: User, wanted: str, company_id: int
     if company_id is not None:
         query = query.where(Job.company_id == company_id)
     rows = (await db.execute(query)).all()
-    return [to_response(job, company, viewer, at) for job, company in rows]
+    counts = await hr_counts(db, {job.company_id for job, _ in rows})
+    emailed = await emailed_counts(db, viewer, {job.id for job, _ in rows})
+    return [
+        to_response(job, company, viewer, at, counts.get(job.company_id, 0), emailed.get(job.id, 0))
+        for job, company in rows
+    ]
 
 
 async def find_job(db: AsyncSession, job_id: int, viewer: User) -> tuple[Job, str]:
@@ -98,9 +135,21 @@ async def find_job(db: AsyncSession, job_id: int, viewer: User) -> tuple[Job, st
     return row[0], row[1]
 
 
+async def open_job_for(db: AsyncSession, job_id: int, viewer: User) -> Job:
+    """The job someone is emailing HRs for: one they can see that is still
+    open. A job closed after the page loaded is refused here."""
+    job, _ = await find_job(db, job_id, viewer)
+    if shown_status(job, now()) != "approved":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This job is no longer open, so emails can't be sent for it.")
+    return job
+
+
 async def get_job(db: AsyncSession, job_id: int, viewer: User) -> dict:
     job, company = await find_job(db, job_id, viewer)
-    return to_response(job, company, viewer, now())
+    counts = await hr_counts(db, {job.company_id})
+    emailed = await emailed_counts(db, viewer, {job.id})
+    return to_response(job, company, viewer, now(), counts.get(job.company_id, 0), emailed.get(job.id, 0))
 
 
 # ---------------------------------------------------------------- C2: adding a job
