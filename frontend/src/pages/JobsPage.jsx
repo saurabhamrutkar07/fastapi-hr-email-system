@@ -11,12 +11,15 @@ import JobForm from '../components/jobs/JobForm'
 import RejectForm from '../components/jobs/RejectForm'
 import Modal from '../components/Modal'
 import Select from '../components/Select'
+import { APPLICATION_STATUSES } from '../components/jobs/applicationStatus'
 import useApi from '../hooks/useApi'
 
-// The four tabs. Users see only their own pending and rejected jobs; admins see everyone's
+// The tabs. Users see only their own pending and rejected jobs; admins see everyone's.
+// "My applications": the jobs I gave a status, for admins too (their own)
 function tabsFor(isAdmin) {
     return [
         { id: 'open', label: 'Open' },
+        { id: 'tracked', label: 'My applications' },
         { id: 'closed', label: 'Closed' },
         { id: 'pending', label: isAdmin ? 'Pending review' : 'My pending' },
         { id: 'rejected', label: isAdmin ? 'Rejected' : 'My rejected' },
@@ -48,6 +51,7 @@ const CONFIRMS = {
 // What an empty tab says
 const EMPTY = {
     open: ['No open jobs yet', 'Saw an opening? Share it with "Add a job".'],
+    tracked: ['Not tracking any jobs yet', 'Pick a status like "Saved" or "Applied" on any job and it shows up here.'],
     closed: ['No closed jobs', 'Jobs close 30 days after approval, or when an admin closes them.'],
     pending: ['Nothing waiting', 'Jobs wait here until an admin checks them.'],
     rejected: ['No rejected jobs', 'If an admin rejects a job, it shows here with the reason.'],
@@ -200,8 +204,14 @@ function JobsTab({ status, actionsFor, canAddHr }) {
     const jobs = useApi(() => jobsApi.list(status))
     const [search, setSearch] = useState('')
     const [company, setCompany] = useState('')
+    // Jobs whose status I changed here, by id: the updated job from the server
+    const [changed, setChanged] = useState({})
 
-    const all = useMemo(() => jobs.data ?? [], [jobs.data])
+    const all = useMemo(() => {
+    const latest = (jobs.data ?? []).map((j) => changed[j.id] ?? j)
+    // "My applications" drops a job as soon as I stop tracking it
+    return status === 'tracked' ? latest.filter((j) => j.my_status) : latest
+    }, [jobs.data, changed, status])
     const companies = useMemo(() => [...new Set(all.map((j) => j.company))].sort((a, b) => a.localeCompare(b)), [all])
     const matches = useMemo(() => {
         const words = search.trim().toLowerCase()
@@ -223,6 +233,22 @@ function JobsTab({ status, actionsFor, canAddHr }) {
 
     const [emptyTitle, emptyText] = EMPTY[status]
 
+    // Save my status, then show the job as the server now has it (trackers included)
+    async function changeStatus(job, value) {
+        let updated
+        if (value) {
+            updated = await jobsApi.setMyStatus(job.id, value)
+        } else {
+            await jobsApi.clearMyStatus(job.id)
+            updated = await jobsApi.get(job.id)
+        }
+        setChanged((prev) => ({ ...prev, [job.id]: updated }))
+    }
+
+    // "My applications": how many jobs at each status, e.g. "Applied 3 · Interview 1"
+    const counts = status === 'tracked'
+        ? APPLICATION_STATUSES.map((s) => ({ ...s, n: all.filter((j) => j.my_status === s.value).length })).filter((s) => s.n)
+        : []
     return (
         <>
             <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -253,6 +279,16 @@ function JobsTab({ status, actionsFor, canAddHr }) {
                 </Select>
             </div>
 
+            {counts.length > 0 && (
+                <ul aria-label="My applications by status" className="flex flex-wrap gap-2">
+                    {counts.map((s) => (
+                        <li key={s.value} className={`rounded-full px-3 py-1 text-[13px] font-semibold ${s.tone}`}>
+                            {s.label} {s.n}
+                        </li>
+                    ))}
+                </ul>
+            )}
+
             {jobs.loading ? (
                 <p className="text-muted">Loading jobs…</p>
             ) : all.length === 0 ? (
@@ -262,7 +298,7 @@ function JobsTab({ status, actionsFor, canAddHr }) {
             ) : (
                 <div className="flex flex-col gap-3">
                     {matches.map((job) => (
-                        <JobCard key={job.id} job={job} actions={actionsFor(job)} canAddHr={canAddHr} />
+                        <JobCard key={job.id} job={job} actions={actionsFor(job)} canAddHr={canAddHr} onStatusChange={changeStatus} />
                     ))}
                 </div>
             )}

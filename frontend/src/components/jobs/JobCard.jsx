@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { getErrorMessage } from '../../api/client'
 import { ButtonLink } from '../Button'
 import Icon from '../Icon'
+import { APPLICATION_STATUSES, statusInfo } from './applicationStatus'
 const DAY = 24 * 60 * 60 * 1000
 
 // "today", "yesterday", "4 days ago"
@@ -70,10 +72,70 @@ function EmailRow({ job, canAddHr }) {
     )
 }
 
+// My application status for an approved or closed job: pick one, change it, or stop tracking.
+// `onChange(job, value)` saves it ('' = stop tracking); a failure shows under the box.
+function StatusPicker({ job, onChange }) {
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState('')
+    if (!onChange || !['approved', 'closed'].includes(job.status)) return null
 
+    async function pick(event) {
+        setSaving(true)
+        setError('')
+        try {
+            await onChange(job, event.target.value)
+        } catch (err) {
+            setError(getErrorMessage(err))
+        } finally {
+            setSaving(false)
+        }
+    }
+
+    const tone = statusInfo(job.my_status)?.tone ?? 'bg-surface text-muted'
+    return (
+        <div className="flex flex-col gap-1">
+            <select
+                value={job.my_status ?? ''}
+                onChange={pick}
+                disabled={saving}
+                aria-label={`My application status for ${job.title}`}
+                className={`min-h-10 rounded-lg border border-line px-3 text-sm font-semibold outline-none focus:border-primary focus:ring-3 focus:ring-primary-soft disabled:opacity-60 ${tone}`}
+            >
+                <option value="">{job.my_status ? 'Stop tracking' : 'Track this job…'}</option>
+                {APPLICATION_STATUSES.map((s) => (
+                    <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+            </select>
+            {error && <span role="alert" className="max-w-48 text-xs text-err-text">{error}</span>}
+        </div>
+    )
+}
+
+// Admins only: "3 tracking", which opens the list of who and where they are
+function Trackers({ trackers }) {
+    const [open, setOpen] = useState(false)
+    if (!trackers?.length) return null
+    return (
+        <div className="text-[13px]">
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="font-semibold text-link hover:underline">
+                {trackers.length} tracking {open ? '▴' : '▾'}
+            </button>
+            {open && (
+                <ul className="mt-1 flex flex-wrap gap-1.5">
+                    {trackers.map((t, i) => (
+                        <li key={i} className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusInfo(t.status)?.tone}`}>
+                            {t.name}: {statusInfo(t.status)?.label}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    )
+}
 // One job. `actions` are the buttons on the right (edit, approve...), given by the page.
-// `canAddHr`: show the "Add an HR" link when the company has none (admins only)
-export default function JobCard({ job, actions, canAddHr }) {
+// `canAddHr`: show the "Add an HR" link when the company has none (admins only).
+// `onStatusChange`: saves my application status (see StatusPicker)
+export default function JobCard({ job, actions, canAddHr, onStatusChange }) {
     const [showJd, setShowJd] = useState(false)
     const status = statusLabel(job)
     const details = [job.company, job.location, job.experience, `added ${ago(job.created_at)}`].filter(Boolean).join(' · ')
@@ -121,9 +183,13 @@ export default function JobCard({ job, actions, canAddHr }) {
                     )}
                 </div>
                 <EmailRow job={job} canAddHr={canAddHr} />
+                <Trackers trackers={job.trackers} />
             </div>
 
-            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+            <div className="flex flex-wrap items-start gap-2">
+                <StatusPicker job={job} onChange={onStatusChange} />
+                {actions}
+            </div>
         </article>
     )
 }
