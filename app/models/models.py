@@ -35,6 +35,8 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Text,
+    UniqueConstraint,
+    CheckConstraint,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -282,6 +284,36 @@ class Job(Base):
     expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+
+# The statuses a user can give a job, in the order a job hunt usually goes
+APPLICATION_STATUSES = ("saved", "emailed", "applied", "interview", "offer", "rejected")
+
+
+class JobApplication(Base):
+    """
+    One user's progress on one job: the application tracker.
+
+    No row:  the user isn't tracking that job.
+    status:  any of APPLICATION_STATUSES; the user may move it forward or back.
+             Sending emails for the job sets "emailed", but only over no status or "saved".
+    Admins see everyone's; other users see only their own.
+    """
+
+    __tablename__ = "job_applications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="uq_job_applications_user_job"),         # one status per user per job
+        CheckConstraint(
+            "status IN ('saved', 'emailed', 'applied', 'interview', 'offer', 'rejected')",
+            name ="ck_job_applications_status",
+        )
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(20), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 class HRContactsV2(Base):
     """
