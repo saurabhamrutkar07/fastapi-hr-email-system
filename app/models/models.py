@@ -35,6 +35,8 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Text,
+    UniqueConstraint,
+    CheckConstraint,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -232,6 +234,87 @@ class HRContacts(Base):
     )
 
 
+class Company(Base):
+    """
+    One row per real company, so "TCS", "tcs " and "TCS Pvt Ltd" are the
+    same company. Contacts (and later jobs) point here by company_id.
+
+    name:       how it is shown, the first spelling we saw
+    name_key:   the cleaned name used for matching (app/core/company_names.py),
+                unique, so the same company can't be saved twice
+    """
+
+    __tablename__ = "companies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), nullable=False)
+    name_key = Column(String(150), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class Job(Base):
+    """
+    A job opening at a company, added by any user and shown to everyone
+    once an admin approves it.
+
+    status:      pending -> approved -> closed, or pending -> rejected
+    expires_at:  approved_at + 30 days; after it the job counts as closed
+                 (the list query checks the time, no nightly job needed)
+    """
+
+    __tablename__ = "jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+
+    title = Column(String(200), nullable=False)
+    location = Column(String(100), nullable=True)
+    experience = Column(String(50), nullable=True)      # e.g. "2-4 years"
+    description = Column(Text, nullable=True)           # the JD
+    source_url = Column(String(500), nullable=True)     # where the opening was seen
+
+    status = Column(String(20), nullable=False, default="pending", server_default="pending", index=True)
+
+    submitted_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    reviewed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    reject_reason = Column(String(300), nullable=True)
+
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+# The statuses a user can give a job, in the order a job hunt usually goes
+APPLICATION_STATUSES = ("saved", "emailed", "applied", "interview", "offer", "rejected")
+
+
+class JobApplication(Base):
+    """
+    One user's progress on one job: the application tracker.
+
+    No row:  the user isn't tracking that job.
+    status:  any of APPLICATION_STATUSES; the user may move it forward or back.
+             Sending emails for the job sets "emailed", but only over no status or "saved".
+    Admins see everyone's; other users see only their own.
+    """
+
+    __tablename__ = "job_applications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="uq_job_applications_user_job"),         # one status per user per job
+        CheckConstraint(
+            "status IN ('saved', 'emailed', 'applied', 'interview', 'offer', 'rejected')",
+            name ="ck_job_applications_status",
+        )
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(20), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
 class HRContactsV2(Base):
     """
     Fresh HR Contacts Table (v2).
@@ -276,6 +359,15 @@ class HRContactsV2(Base):
     company = Column(
         String,
         nullable=True
+    )
+
+    # The company this contact works at (companies table). The `company`
+    # text above stays until everything reads company_id (expand/contract)
+    company_id = Column(
+        Integer,
+        ForeignKey("companies.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
     )
 
     # Existing column - kept for backward compatibility
@@ -488,6 +580,9 @@ class EmailTransaction(Base):
         DateTime(timezone=True),
         server_default=func.now()
     )
+
+    # The job opening this email was sent for, if any (Jobs page -> Send)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True)
 
     user = relationship("User", back_populates="email_transactions")
 

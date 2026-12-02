@@ -27,8 +27,9 @@ from app.core.encryption import decrypt_value
 from app.core.mailer import send_email
 from app.core.masking import can_see_contact_details, hide_in_text, mask
 from app.database.database import AsyncSessionLocal
-from app.models.models import AdminTestMode, EmailSendDetail, EmailTransaction, HRContactEmail, HRContactsV2, User, UserEmailTemplate, UserResume, UserSenderProfile
+from app.models.models import AdminTestMode, EmailSendDetail, EmailTransaction, HRContactEmail, HRContactsV2, Job, User, UserEmailTemplate, UserResume, UserSenderProfile
 from app.schemas.sending import SendEmailsRequest
+from app.services.job_service import mark_emailed, open_job_for
 from app.services.cold_email_service import(
     classify_email_exception,
     download_resume,
@@ -46,10 +47,12 @@ def skills_list(profile: UserSenderProfile)-> list[str]:
     return [skill for skill in profile.skills.split(",") if skill]
 
 
-def build_context(user: User, profile:UserSenderProfile, contact: HRContactsV2) -> dict:
+def build_context(user: User, profile:UserSenderProfile, contact: HRContactsV2, opening: Job | None = None) -> dict:
     """
     The variables a template can use, for one recruiter. Names match the 
     older send flows, so the same templates work everywhere.
+    `opening`: the job these emails are for (Jobs page); without one the
+    job_* variables are empty.
     """
     years = profile.experience_years
     return{
@@ -63,6 +66,9 @@ def build_context(user: User, profile:UserSenderProfile, contact: HRContactsV2) 
         "email": user.email,
         "contact_number": user.mobile or "",
         "linkedin_url": profile.linkedin_url or "",
+        "job_title": opening.title if opening else "",
+        "job_location": (opening.location or "") if opening else "",
+        "job_experience": (opening.experience or "") if opening else "",
     }
 
 
@@ -129,13 +135,14 @@ async def allowed_test_emails(db: AsyncSession,user: User) -> set[str] |None :
     return {email.lower() for email in emails.split(",") if email}
 
 
-async def preview_email(db: AsyncSession, user:User, contact_id:int, template_id:int, sender_profile_id:int) -> dict: 
+async def preview_email(db: AsyncSession, user:User, contact_id:int, template_id:int, sender_profile_id:int, job_id: int | None = None) -> dict: 
     """ The exact email `contact_id` would get. Nothing is sent or saved."""
     template = await get_owned(db, UserEmailTemplate,template_id, user.id ,"Template")
     profile = await get_owned(db, UserSenderProfile, sender_profile_id, user.id, "Sender details")
     [contact] = await get_contacts(db, [contact_id])
+    opening = await open_job_for(db, job_id, user) if job_id else None
 
-    subject, body = render_email(template,build_context(user, profile, contact))
+    subject, body = render_email(template,build_context(user, profile, contact, opening))
     show = can_see_contact_details(user)
     return {
         "contact_id": contact.id, 
@@ -169,6 +176,8 @@ async def queue_emails(db: AsyncSession,user:User, payload: SendEmailsRequest, b
     template = await get_owned(db, UserEmailTemplate, payload.template_id, user.id, "Template")
     profile = await get_owned(db, UserSenderProfile,payload.sender_profile_id, user.id, "Sender details")
     contacts = await get_contacts(db, payload.contact_ids)
+    # Sent from a job's card: the job must still be open (its id is saved with each email)
+    opening = await open_job_for(db, payload.job_id, user) if payload.job_id else None
     resume_path = await get_user_active_resume_path(db, user.id)
     # Everything is read: give the connection back to the pool before the
     # slow S3 download instead of holding it (objects stay usable)
@@ -189,7 +198,7 @@ async def queue_emails(db: AsyncSession,user:User, payload: SendEmailsRequest, b
     # Message-IDs look like <...@gmail.com>, after the address the emails come from
     domain = smtp_credential.email_address.split("@")[-1]
     for contact in contacts:
-        subject, body = render_email(template, build_context(user, profile,contact))
+        subject, body = render_email(template, build_context(user, profile, contact, opening))
         jobs.append({
             "request_id" : str(uuid.uuid4()),
             "contact": contact,
@@ -198,6 +207,7 @@ async def queue_emails(db: AsyncSession,user:User, payload: SendEmailsRequest, b
             "template_name": template.name,
             "resume_version": resume_version,
             "message_id": make_msgid(domain=domain),
+            "job_id": opening.id if opening else None,
         })
 
     background_tasks.add_task(
@@ -289,6 +299,7 @@ async def record_outcome(user_id: int, job: dict, status: str, error_code: str |
             error_code=error_code,
             response_details=response_details,
             user_id=user_id,
+            job_id=job["job_id"],
         ))
         # The details row points at the transaction, so the transaction is written first
         await session.flush()
@@ -302,6 +313,9 @@ async def record_outcome(user_id: int, job: dict, status: str, error_code: str |
             resume_version=job["resume_version"],
             message_id=job["message_id"],
         ))
+                # Sent for a job and delivered: the tracker moves to "emailed" (not past "saved")
+        if status == "SUCCESS" and job["job_id"]:
+            await mark_emailed(session, user_id, job["job_id"])
         await session.commit()
 
 

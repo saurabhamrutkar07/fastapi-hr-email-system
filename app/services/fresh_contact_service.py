@@ -84,6 +84,7 @@ async def list_fresh_contacts(db: AsyncSession, viewer):
             "email": mask(r.email, show),
             "title": r.title,
             "company": r.company,
+            "company_id": r.company_id,            
             "phone": mask(r.phone, show),
             "created_at": r.created_at,
             "emails": [

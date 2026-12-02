@@ -10,9 +10,9 @@ import Icon from '../Icon'
 /*
     The last check before sending: the exact email each chosen recruiter will get
     (‹ › to go through them). Nothing is sent until "Send N emails" is pressed.
-    Calls onSent(result of POST /email/send).
+    Calls onSent(result of POST /email/send). `jobId`: the job the emails are for, or null.
 */
-export default function ReviewDialog({ recipients, templateId, profileId, testMode, onSent, onCancel }) {
+export default function ReviewDialog({ recipients, templateId, profileId, jobId,testMode, onSent, onCancel }) {
   const [index, setIndex] = useState(0)
   const [preview, setPreview] = useState({ data: null, error: '', loading: true })
   const [error, setError] = useState('')
@@ -26,13 +26,13 @@ export default function ReviewDialog({ recipients, templateId, profileId, testMo
     let cancelled = false
     setPreview((prev) => ({ ...prev, loading: true }))
     sendApi
-      .preview({ contact_id: contact.id, template_id: templateId, sender_profile_id: profileId })
+      .preview({ contact_id: contact.id, template_id: templateId, sender_profile_id: profileId, job_id: jobId })
       .then((data) => !cancelled && setPreview({ data, error: '', loading: false }))
       .catch((err) => !cancelled && setPreview({ data: null, error: getErrorMessage(err), loading: false }))
     return () => {
       cancelled = true
     }
-  }, [contact.id, templateId, profileId])
+  }, [contact.id, templateId, profileId, jobId])
 
   // Open the tab right away (browsers block tabs opened after a wait), then point it at the active resume
   async function viewResume() {
@@ -51,7 +51,7 @@ export default function ReviewDialog({ recipients, templateId, profileId, testMo
     setError('')
     setSending(true)
     try {
-      onSent(await sendApi.send({ contact_ids: recipients.map((r) => r.id), template_id: templateId, sender_profile_id: profileId }))
+      onSent(await sendApi.send({ contact_ids: recipients.map((r) => r.id), template_id: templateId, sender_profile_id: profileId, job_id: jobId }))
     } catch (err) {
       setError(getErrorMessage(err))
       setSending(false)

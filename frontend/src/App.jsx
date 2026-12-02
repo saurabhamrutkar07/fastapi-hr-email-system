@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router'
 import { RequireAdmin, RequireAuth, RequireGuest } from './auth/guards'
 import AppLayout from './layouts/AppLayouts'
 import AuthLayout from './layouts/AuthLayout'
+import JobsPage from './pages/JobsPage'
 import ComingSoon from './pages/ComingSoon'
 import LoginPage from './pages/auth/LoginPage'
 import SignupPage from './pages/auth/SignupPage'
@@ -36,6 +37,7 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route index element={<DashboardPage />} />
           <Route path="contacts" element={<ContactsPage />} />
+          <Route path="jobs" element={<JobsPage />} />
           <Route path="send" element={<SendPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="templates" element={<TemplatesPage />} />

@@ -29,6 +29,9 @@ def sample_context(user: User) -> dict :
         "email": user.email,
         "contact_number": user.mobile or "98765 43210",
         "linkedin_url": "https://www.linkedin.com/in/your-profile",
+        "job_title": "Python Developer",
+        "job_location": "Chennai",
+        "job_experience": "2-4 years",
     }
 
 

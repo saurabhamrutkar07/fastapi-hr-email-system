@@ -136,7 +136,7 @@ async def preview_email_for_contact(
     The exact email one contact would get with this template and sender
     details: subject, body and the attachment's file name. Nothing is sent.
     """
-    return await preview_email(db,current_user, payload.contact_id, payload.template_id, payload.sender_profile_id)
+    return await preview_email(db,current_user, payload.contact_id, payload.template_id, payload.sender_profile_id, payload.job_id)
 
 
 @router.post("/send", response_model=SendEmailsResponse, status_code=status.HTTP_202_ACCEPTED)
