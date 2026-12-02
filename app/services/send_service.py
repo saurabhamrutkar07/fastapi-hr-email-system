@@ -29,7 +29,7 @@ from app.core.masking import can_see_contact_details, hide_in_text, mask
 from app.database.database import AsyncSessionLocal
 from app.models.models import AdminTestMode, EmailSendDetail, EmailTransaction, HRContactEmail, HRContactsV2, Job, User, UserEmailTemplate, UserResume, UserSenderProfile
 from app.schemas.sending import SendEmailsRequest
-from app.services.job_service import open_job_for
+from app.services.job_service import mark_emailed, open_job_for
 from app.services.cold_email_service import(
     classify_email_exception,
     download_resume,
@@ -313,6 +313,9 @@ async def record_outcome(user_id: int, job: dict, status: str, error_code: str |
             resume_version=job["resume_version"],
             message_id=job["message_id"],
         ))
+                # Sent for a job and delivered: the tracker moves to "emailed" (not past "saved")
+        if status == "SUCCESS" and job["job_id"]:
+            await mark_emailed(session, user_id, job["job_id"])
         await session.commit()
 
 

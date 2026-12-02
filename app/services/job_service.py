@@ -12,15 +12,18 @@ Every rule is checked here, on the server:
 - An approved job closes by itself 30 days after approval. Every query
   compares expires_at with the time now, so no nightly job is needed.
 - A user may add at most 20 jobs in 24 hours.
+- Application tracker: each user keeps one status per approved or closed job
+  (saved ... offer). Only admins see other people's statuses.
 """
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, or_, select, true
+from sqlalchemy import and_, delete, func, or_, select, true
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.repositories import get_or_create_company
-from app.models.models import Company, EmailTransaction, HRContactsV2, Job, User
+from app.models.models import Company, EmailTransaction, HRContactsV2, Job, JobApplication,User
 
 OPEN_FOR = timedelta(days=30)
 DAILY_LIMIT = 20
@@ -42,7 +45,7 @@ def shown_status(job: Job, at: datetime) -> str:
     return job.status
 
 
-def to_response(job: Job, company: str, viewer: User, at: datetime, hr_count: int, emailed_count: int) -> dict:
+def to_response(job: Job, company: str, viewer: User, at: datetime, hr_count: int, emailed_count: int, my_status: str | None = None, trackers: list[dict] | None = None) -> dict:
     return {
         "id": job.id, "company_id": job.company_id, "company": company,
         "title": job.title, "location": job.location, "experience": job.experience,
@@ -52,6 +55,8 @@ def to_response(job: Job, company: str, viewer: User, at: datetime, hr_count: in
         "created_at": job.created_at, "submitted_by_me": job.submitted_by == viewer.id,
         "hr_count": hr_count,
         "emailed_count": emailed_count,
+        "my_status": my_status,
+        "trackers": trackers,
     }
 
 
@@ -85,6 +90,48 @@ async def emailed_counts(db: AsyncSession, viewer: User, job_ids: set[int]) -> d
     return dict(rows.all())
 
 
+async def my_statuses(db: AsyncSession, viewer: User, job_ids: set[int]) -> dict[int, str]:
+    """This person's application status for each of these jobs, in one query."""
+    if not job_ids:
+        return {}
+    rows = await db.execute(
+        select(JobApplication.job_id, JobApplication.status)
+        .where(JobApplication.user_id == viewer.id, JobApplication.job_id.in_(job_ids))
+    )
+    return dict(rows.all())
+
+
+async def trackers_for(db: AsyncSession, job_ids: set[int]) -> dict[int, list[dict]]:
+    """Admins only: everyone tracking each of these jobs, latest change first, in one query."""
+    if not job_ids:
+        return {}
+    rows = await db.execute(
+        select(JobApplication.job_id, User.name, JobApplication.status)
+        .join(User, User.id == JobApplication.user_id)
+        .where(JobApplication.job_id.in_(job_ids))
+        .order_by(JobApplication.updated_at.desc())
+    )
+    found: dict[int, list[dict]] = {}
+    for job_id, name, application_status in rows.all():
+        found.setdefault(job_id, []).append({"name": name, "status": application_status})
+    return found
+
+
+async def responses(db: AsyncSession, viewer: User, rows: list, at: datetime) -> list[dict]:
+    """(job, company name) rows -> what the API returns, with every count and
+    status loaded in a few grouped queries, never one query per job."""
+    job_ids = {job.id for job, _ in rows}
+    counts = await hr_counts(db, {job.company_id for job, _ in rows})
+    emailed = await emailed_counts(db, viewer, job_ids)
+    mine = await my_statuses(db, viewer, job_ids)
+    trackers = await trackers_for(db, job_ids) if is_admin(viewer) else None
+    return [
+        to_response(job, company, viewer, at, counts.get(job.company_id, 0), emailed.get(job.id, 0),
+                    mine.get(job.id), trackers.get(job.id, []) if trackers is not None else None)
+        for job, company in rows
+    ]
+
+
 def visible_to(viewer: User):
     """SQL condition: the jobs this person may see."""
     if is_admin(viewer):
@@ -92,8 +139,11 @@ def visible_to(viewer: User):
     return or_(Job.status.in_(["approved", "closed"]), Job.submitted_by == viewer.id)
 
 
-def has_status(wanted: str, at: datetime):
-    """SQL condition for the status people see (see shown_status)."""
+def has_status(wanted: str, at: datetime, viewer: User):
+    """SQL condition for the status people see (see shown_status).
+    "tracked": the jobs this person has given an application status."""
+    if wanted == "tracked":
+        return Job.id.in_(select(JobApplication.job_id).where(JobApplication.user_id == viewer.id))
     if wanted == "open":
         return and_(Job.status == "approved", Job.expires_at > at)
     if wanted == "closed":
@@ -107,19 +157,14 @@ async def list_jobs(db: AsyncSession, viewer: User, wanted: str, company_id: int
     query = (
         select(Job, Company.name)
         .join(Company, Company.id == Job.company_id)
-        .where(visible_to(viewer), has_status(wanted, at))
+        .where(visible_to(viewer), has_status(wanted, at, viewer))
         .order_by(Job.created_at.desc(), Job.id.desc())
         .limit(limit).offset(offset)
     )
     if company_id is not None:
         query = query.where(Job.company_id == company_id)
     rows = (await db.execute(query)).all()
-    counts = await hr_counts(db, {job.company_id for job, _ in rows})
-    emailed = await emailed_counts(db, viewer, {job.id for job, _ in rows})
-    return [
-        to_response(job, company, viewer, at, counts.get(job.company_id, 0), emailed.get(job.id, 0))
-        for job, company in rows
-    ]
+    return await responses(db, viewer, rows, at)
 
 
 async def find_job(db: AsyncSession, job_id: int, viewer: User) -> tuple[Job, str]:
@@ -147,9 +192,7 @@ async def open_job_for(db: AsyncSession, job_id: int, viewer: User) -> Job:
 
 async def get_job(db: AsyncSession, job_id: int, viewer: User) -> dict:
     job, company = await find_job(db, job_id, viewer)
-    counts = await hr_counts(db, {job.company_id})
-    emailed = await emailed_counts(db, viewer, {job.id})
-    return to_response(job, company, viewer, now(), counts.get(job.company_id, 0), emailed.get(job.id, 0))
+    return (await responses(db, viewer, [(job, company)], now()))[0]
 
 
 # ---------------------------------------------------------------- C2: adding a job
@@ -249,3 +292,46 @@ async def close_job(db: AsyncSession, job_id: int, admin: User) -> dict:
     job.status = "closed"
     await db.commit()
     return await get_job(db, job.id, admin)
+
+
+
+# ---------------------------------------------------------------- C5: application tracker
+async def set_my_status(db: AsyncSession, job_id:int, new_status:str, viewer:User) -> dict:
+    """Saves where I am with a job: any status, forward or back. Only approved or
+    closed jobs (an interview can come after the 30 days). One row per user and 
+     job: INSERT ... ON CONFLICT updates it, safe even for two clicks at once."""
+    job, _ = await find_job(db, job_id, viewer)
+    if job.status not in ("approved", "closed"):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You can track a job once an admin has approved it.")
+
+    await db.execute(
+        pg_insert(JobApplication)
+        .values(user_id = viewer.id, job_id = job.id, status = new_status )
+        .on_conflict_do_update(
+            constraint="uq_job_applications_user_job",
+            set_={"status":new_status, "updated_at": func.now()},
+        )
+    )
+    await db.commit()
+    return await get_job(db,job.id, viewer)
+
+
+async def clear_my_status(db:AsyncSession, job_id:int, viewer:User)-> None:
+    """Stops tracking a job. Fine to call again when nothing is tracked."""
+    job, _ = await find_job(db,job_id, viewer)
+    await db.execute(delete(JobApplication).where(JobApplication.user_id == viewer.id, JobApplication.job_id == job.id))
+    await db.commit()
+
+
+async def mark_emailed(db:AsyncSession, user_id: int, job_id:int) -> None:
+    """After an email for a job goes out: status "emailed", but only over no
+    status or "saved". Someone at "interview" stays at "interview"."""
+    await db.execute(
+        pg_insert(JobApplication)
+        .values(user_id = user_id, job_id=job_id, status="emailed")
+        .on_conflict_do_update(
+            constraint="uq_job_applications_user_job",
+            set_={"status": "emailed", "updated_at": func.now()},
+            where=JobApplication.status == "saved",
+        )
+    )

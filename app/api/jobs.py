@@ -1,7 +1,7 @@
 """
 Job openings API (app/api/jobs.py). Every route needs a signed-in user.
 
-- GET    /jobs                  jobs I may see (?status=open|closed|pending|rejected, ?company_id=)
+- GET    /jobs                  jobs I may see (?status=open|closed|pending|rejected|tracked, ?company_id=)
 - GET    /jobs/{id}             one job
 - POST   /jobs                  add a job: pending until an admin approves; an admin's is approved
 - PUT    /jobs/{id}             edit: my own pending job, or any job for an admin
@@ -9,6 +9,8 @@ Job openings API (app/api/jobs.py). Every route needs a signed-in user.
 - POST   /jobs/{id}/approve     admins only
 - POST   /jobs/{id}/reject      admins only, with a reason
 - POST   /jobs/{id}/close       admins only
+- PUT    /jobs/{id}/my-status   my application status for this job (saved ... offer)
+- DELETE /jobs/{id}/my-status   stop tracking it
 
 The rules themselves live in app/services/job_service.py.
 """
@@ -20,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import User
-from app.schemas.jobs import JobRequest, JobResponse, RejectRequest
+from app.schemas.jobs import JobRequest, JobResponse, MyStatusRequest, RejectRequest
 from app.services import job_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -28,14 +30,15 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 @router.get("", response_model=list[JobResponse])
 async def list_jobs(
-    status_filter: Literal["open", "closed", "pending", "rejected"] = Query("open", alias="status"),
+    status_filter: Literal["open", "closed", "pending", "rejected", "tracked"] = Query("open", alias="status"),
     company_id: Optional[int] = Query(None),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Newest first. Pending and rejected show only my own jobs (all of them for admins)."""
+    """Newest first. Pending and rejected show only my own jobs (all of them for admins).
+    "tracked": the jobs I gave an application status, open or closed."""
     return await job_service.list_jobs(db, current_user, status_filter, company_id, limit, offset)
 
 
@@ -59,6 +62,16 @@ async def edit_job(job_id: int, payload: JobRequest, current_user: User = Depend
 async def delete_job(job_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     await job_service.delete_job(db, job_id, current_user)
 
+# ---------------------------------------------------------------- application tracker
+@router.put("/{job_id}/my-status", response_model=JobResponse)
+async def set_my_status(job_id: int, payload: MyStatusRequest, current_user: User = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)):
+    return await job_service.set_my_status(db, job_id, payload.status, current_user)
+
+
+@router.delete("/{job_id}/my-status", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_my_status(job_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    await job_service.clear_my_status(db, job_id, current_user)
 
 # ---------------------------------------------------------------- admins only
 @router.post("/{job_id}/approve", response_model=JobResponse)
