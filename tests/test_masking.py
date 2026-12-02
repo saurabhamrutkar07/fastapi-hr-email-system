@@ -120,6 +120,18 @@ async def test_no_endpoint_leaks_an_hr_email_or_phone_to_a_user(client, user, ad
     await call("GET", "/email/last-sent")
     await call("POST", "/hr-contacts/v2/add", json={"name": "Someone", "email": "x@example.com", "contact_number": PHONE})
 
+    # Job openings (Step 15): emailing a job's HRs, the job lists, the tracker, History with the job
+    job = (await client.post("/jobs", headers=headers_for(admin), json={"company_name": "Zoho", "title": "Python Developer"})).json()
+    await call("POST", "/email/preview", json={
+        "contact_id": ready["contacts"]["ok1"], "template_id": ready["template_id"],
+        "sender_profile_id": ready["profile_id"], "job_id": job["id"]})
+    await call("POST", "/email/send", json={**send_body(ready, "ok1", "bad"), "job_id": job["id"]})
+    for tab in ["open", "tracked"]:
+        await call("GET", "/jobs", params={"status": tab})
+    await call("GET", f"/jobs/{job['id']}")
+    await call("PUT", f"/jobs/{job['id']}/my-status", json={"status": "applied"})
+    await call("GET", "/email/history", params={"q": "python"})
+
     everything = "\n".join(replies).lower()
     for secret in secrets:
         assert secret.lower() not in everything, f"{secret} leaked to a normal user"
