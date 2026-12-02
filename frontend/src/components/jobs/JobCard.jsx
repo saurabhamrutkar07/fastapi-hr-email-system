@@ -1,5 +1,7 @@
 import { useState } from 'react'
-
+import { Link } from 'react-router'
+import { ButtonLink } from '../Button'
+import Icon from '../Icon'
 const DAY = 24 * 60 * 60 * 1000
 
 // "today", "yesterday", "4 days ago"
@@ -33,8 +35,45 @@ function statusLabel(job) {
     }[job.status]
 }
 
-// One job. `actions` are the buttons on the right (edit, approve...), given by the page
-export default function JobCard({ job, actions }) {
+// "1 HR", "6 HRs"
+const hrs = (n) => `${n} HR${n === 1 ? '' : 's'}`
+
+// Open jobs only: the button to email the company's HRs, how many I already emailed, or why there is no button
+function EmailRow({ job, canAddHr }) {
+    if (job.status !== 'approved') return null
+    const total = job.hr_count
+    const done = Math.min(job.emailed_count, total)   // an HR who moved to another company still counts as emailed
+    const left = total - done 
+
+    if (total === 0){
+        return(
+            <p className="text-[13px] text-muted">
+                No HRs saved at {job.company} yet.{' '}
+                {canAddHr && <Link to="/contacts" className="font-semibold text-link hover:underline">Add an HR</Link>}
+            </p>   
+        )
+    }
+    return (
+        <div className="flex flex-wrap items-center gap-3">
+            {left > 0 && (
+                <ButtonLink to={`/send?job=${job.id}`}>
+                    <Icon name="send" />
+                    {done > 0 ? `Email ${left} more` : `Email ${hrs(total)} at ${job.company}`}
+                </ButtonLink>
+            )}
+            {done > 0 && (
+                <span className="text-[13px] font-semibold text-ok-text">
+                    ✓ Emailed {left > 0 ? `${done} of ${hrs(total)}` : `all ${hrs(total)}`}
+                </span>
+            )}
+        </div>
+    )
+}
+
+
+// One job. `actions` are the buttons on the right (edit, approve...), given by the page.
+// `canAddHr`: show the "Add an HR" link when the company has none (admins only)
+export default function JobCard({ job, actions, canAddHr }) {
     const [showJd, setShowJd] = useState(false)
     const status = statusLabel(job)
     const details = [job.company, job.location, job.experience, `added ${ago(job.created_at)}`].filter(Boolean).join(' · ')
@@ -81,6 +120,7 @@ export default function JobCard({ job, actions }) {
                         </a>
                     )}
                 </div>
+                <EmailRow job={job} canAddHr={canAddHr} />
             </div>
 
             {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

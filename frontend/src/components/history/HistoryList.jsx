@@ -7,6 +7,8 @@ import StatusPill from '../StatusPill'
     `showSender` adds who sent each one (admins see everyone's).
 */
 
+// "for Backend Engineer at Zoho" under an email sent from a job's card
+const forJob = (item) => `for ${item.job_title} at ${item.job_company}`
 export default function HistoryList({ items, showSender, onOpen}) {
     return (
         <>
@@ -33,7 +35,10 @@ export default function HistoryList({ items, showSender, onOpen}) {
                                 {item.contact_name ? [item.company, item.recipient_email].filter(Boolean).join(' · ') : '—'}
                             </p>
                             </td>
-                            <td className="max-w-80 truncate px-3 py-3">{item.subject ?? <span className="text-muted">—</span>}</td>
+                            <td className="max-w-80 px-3 py-3">
+                                <p className="truncate">{item.subject ?? <span className="text-muted">—</span>}</p>
+                                {item.job_title && <p className="truncate text-[12.5px] text-muted">{forJob(item)}</p>}
+                            </td>
                             {showSender && <td className="px-3 py-3 text-muted">{item.sender_name ?? '—'}</td>}
                             <td className="px-3 py-3">
                             <StatusPill status={item.status} />
@@ -53,6 +58,7 @@ export default function HistoryList({ items, showSender, onOpen}) {
                         <span className="block font-semibold wrap-break-word">{item.contact_name ?? item.recipient_email}</span>
                         {item.company && <span className="block text-[13px] text-muted">{item.company}</span>}
                         {item.subject && <span className="mt-0.5 block truncate text-[13px]">{item.subject}</span>}
+                        {item.job_title && <span className="block truncate text-[12.5px] text-muted">{forJob(item)}</span>}                        
                         <span className="mt-1 block text-[12.5px] text-muted tabular-nums">
                         {formatDateTime(item.created_at)}
                         {showSender && item.sender_name && ` · by ${item.sender_name}`}

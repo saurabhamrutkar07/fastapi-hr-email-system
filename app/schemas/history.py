@@ -9,6 +9,7 @@ Defines the response models for the History page:
 
 Emails sent before the History step have no saved content, so their
 contact_name, company, subject and body are empty.
+An email sent from a job's card also names that job (job_title at job_company).
 ===============================================================================
 """
 
@@ -28,6 +29,10 @@ class HistoryItem(BaseModel):
     subject: Optional[str] = None
     # Who sent it; admins see everyone's emails
     sender_name: Optional[str] = None
+    # The job it was sent for, if any; empty again if that job was deleted 
+    job_id: Optional[int] = None
+    job_title: Optional[str] = None
+    job_company: Optional[str] = None
 
 
 class HistoryPage(BaseModel):

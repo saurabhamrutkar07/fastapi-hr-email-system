@@ -91,7 +91,7 @@ export default function HistoryPage(){
                     type="search"
                     value={search}
                     onChange={changeFilter(setSearch)}
-                    placeholder="Search name, company or email"
+                    placeholder="Search name, company, job or email"
                     aria-label="Search history"
                     className="pl-10"
                 />

@@ -266,3 +266,81 @@ async def test_a_closed_job_still_shows_who_i_emailed(client, user, admin):
 
     [closed] = (await client.get("/jobs", headers=ready["h"], params={"status": "closed"})).json()
     assert closed["emailed_count"] == 1 and closed["hr_count"] == 3
+
+
+# ---------------------------------------------------------------- the Send page's contact list
+async def test_contact_list_gives_each_hr_its_company_id(client, user, admin):
+    # The Send page ticks a job's HRs by company_id, so spellings of one company must share it
+    await add_contact(client, admin, "Priya Sharma", "priya@zoho.com", "Zoho")
+    await add_contact(client, admin, "Rahul Verma", "rahul@zoho.com", "ZOHO Pvt. Ltd.")
+    await add_contact(client, admin, "Amit Shah", "amit@tcs.com", "TCS")
+    await add_contact(client, admin, "No Company", "nobody@example.com", None)
+    job = await add_job(client, admin, "zoho")
+
+    r = await client.get("/hr-contacts/v2/list", headers=headers_for(user))
+    assert r.status_code == 200, r.text
+    ids = {c["name"]: c["company_id"] for c in r.json()}
+    assert ids["Priya Sharma"] == ids["Rahul Verma"] == job["company_id"]
+    assert ids["Amit Shah"] not in (None, job["company_id"])
+    assert ids["No Company"] is None
+
+
+# ---------------------------------------------------------------- History names the job
+async def test_history_names_the_job_each_email_was_sent_for(client, user, admin):
+    ready = await set_up_sender(client, user)
+    job = await add_job(client, admin, "Zoho", "Kotlin Wizard")
+    await client.post("/email/send", headers=ready["h"], json={**send_body(ready, "ok1"), "job_id": job["id"]})
+    await client.post("/email/send", headers=ready["h"], json=send_body(ready, "ok2"))      # no job
+
+    items = (await client.get("/email/history", headers=ready["h"])).json()["items"]
+    without, with_job = items                                                              # newest first
+    assert (with_job["job_id"], with_job["job_title"], with_job["job_company"]) == (job["id"], "Kotlin Wizard", "Zoho")
+    assert (without["job_id"], without["job_title"], without["job_company"]) == (None, None, None)
+
+    # The full email says it too, and so does the admin's view of everyone's emails
+    one = (await client.get(f"/email/history/{with_job['request_id']}", headers=ready["h"])).json()
+    assert (one["job_title"], one["job_company"]) == ("Kotlin Wizard", "Zoho")
+    everyone = (await client.get("/email/history", headers=headers_for(admin))).json()["items"]
+    assert [i["job_title"] for i in everyone] == [None, "Kotlin Wizard"]
+
+
+async def test_history_search_finds_emails_by_job_title(client, user, admin):
+    ready = await set_up_sender(client, user)
+    job = await add_job(client, admin, "Zoho", "Kotlin Wizard")
+    await client.post("/email/send", headers=ready["h"], json={**send_body(ready, "ok1"), "job_id": job["id"]})
+    await client.post("/email/send", headers=ready["h"], json=send_body(ready, "ok2"))
+
+    found = (await client.get("/email/history", headers=ready["h"], params={"q": "kotlin"})).json()
+    assert found["total"] == 1 and found["items"][0]["job_title"] == "Kotlin Wizard"
+    everything = (await client.get("/email/history", headers=ready["h"])).json()
+    assert everything["total"] == 2                                                        # outer join: no-job email stays
+
+
+async def test_history_keeps_a_closed_job_and_forgets_a_deleted_one(client, user, admin):
+    ready = await set_up_sender(client, user)
+    closed = await add_job(client, admin, "Zoho", "Closed later")
+    deleted = await add_job(client, admin, "TCS", "Deleted later")
+    for job in (closed, deleted):
+        await client.post("/email/send", headers=ready["h"], json={**send_body(ready, "ok1"), "job_id": job["id"]})
+    await client.post(f"/jobs/{closed['id']}/close", headers=headers_for(admin))
+    await client.delete(f"/jobs/{deleted['id']}", headers=headers_for(admin))
+
+    items = (await client.get("/email/history", headers=ready["h"])).json()["items"]
+    assert [(i["job_title"], i["job_company"]) for i in items] == [(None, None), ("Closed later", "Zoho")]
+
+
+async def test_history_search_by_job_never_shows_someone_elses_emails(client, user, other_user, admin):
+    ready = await set_up_sender(client, user)
+    job = await add_job(client, admin, "Zoho", "Kotlin Wizard")
+    await client.post("/email/send", headers=ready["h"], json={**send_body(ready, "ok1"), "job_id": job["id"]})
+    # Someone else's email for the same job
+    await sql("INSERT INTO email_transactions (request_id, user_id, recipient_email, status, job_id, created_at) "
+              "VALUES ('other-1', :u, 'hr@zoho.com', 'SUCCESS', :j, now())", u=other_user.id, j=job["id"])
+
+    mine = (await client.get("/email/history", headers=ready["h"], params={"q": "kotlin"})).json()
+    assert mine["total"] == 1 and mine["items"][0]["request_id"] != "other-1"
+    theirs = (await client.get("/email/history", headers=headers_for(other_user), params={"q": "kotlin"})).json()
+    assert [i["request_id"] for i in theirs["items"]] == ["other-1"]
+    assert (await client.get("/email/history/other-1", headers=ready["h"])).status_code == 404
+    everyone = (await client.get("/email/history", headers=headers_for(admin), params={"q": "kotlin"})).json()
+    assert everyone["total"] == 2                                                          # admins see both

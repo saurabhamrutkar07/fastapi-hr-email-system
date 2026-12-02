@@ -62,6 +62,12 @@ export default function EmailDetail({ requestId, showSender }) {
       )}
 
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
+        {email.job_title && (
+          <>
+            <dt className="text-muted">Job</dt>
+            <dd>{email.job_title} at {email.job_company}</dd>
+          </>
+        )}
         {email.template_name && (
           <>
             <dt className="text-muted">Template</dt>

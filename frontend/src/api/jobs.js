@@ -9,6 +9,8 @@ export const jobsApi = {
     // Pending and rejected show only my own jobs (every job for admins)
     list: (status = 'open') => api.get('/jobs', { params: { status, limit: 100 } }).then((res) => res.data),
 
+    // One job, with hr_count and my emailed_count. 404 when I can't see it
+    get: (id) => api.get(`/jobs/${id}`).then((res) => res.data),
     add: (job) => api.post('/jobs', job).then((res) => res.data),
 
     // My own job while it is pending, or any job for an admin

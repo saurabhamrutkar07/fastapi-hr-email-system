@@ -81,6 +81,7 @@ class FreshContactResponse(BaseModel):
     email: str
     title: Optional[str] = None
     company: Optional[str] = None
+    company_id: Optional[int] = None
     phone: Optional[str] = None
     created_at: Optional[datetime]= None
     emails: List[EmailItem] = []

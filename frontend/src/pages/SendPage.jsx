@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams  } from 'react-router'
 import { contactsApi } from '../api/contacts'
+import { jobsApi } from '../api/jobs'
 import { senderProfilesApi, sendApi, testModeApi } from '../api/sending'
 import { templatesApi } from '../api/templates'
 import { useAuth } from '../auth/context'
@@ -11,15 +12,17 @@ import Icon from '../components/Icon'
 import Modal from '../components/Modal'
 import ReadyChecklist from '../components/ReadyChecklist'
 import Select from '../components/Select'
-import RecipientPicker from '../components/send/RecipientPicker'
+import RecipientPicker, { MAX_RECIPIENTS } from '../components/send/RecipientPicker'
 import ReviewDialog from '../components/send/ReviewDialog'
 import SendResults from '../components/send/SendResults'
 import useApi from '../hooks/useApi'
 import useSetupStatus from '../hooks/useSetupStatus'
 
 const noTestMode = async () => null
+const noJob = async () => null
 
-// Pick recruiters, check the exact emails, send, and watch them go out
+// Pick recruiters, check the exact emails, send, and watch them go out.
+// Opened from a job's card (/send?job=12): the emails are for that job.
 export default function SendPage() {
   const { user } = useAuth()
   const setup = useSetupStatus()
@@ -28,10 +31,14 @@ export default function SendPage() {
   const templates = useApi(templatesApi.list)
   const lastSent = useApi(sendApi.lastSent)
   const testMode = useApi(user.role === 'admin' ? testModeApi.get : noTestMode)
+  const [params, setParams] = useSearchParams()
+  const jobId = Number(params.get('job')) || null
+  const job = useApi(() => (jobId ? jobsApi.get(jobId) : noJob()))
 
   const [profileId, setProfileId] = useState(null)
   const [templateId, setTemplateId] = useState(null)
-  const [selected, setSelected] = useState(() => new Set())
+  // null until the user ticks or unticks someone; until then the job's HRs are ticked (see jobPicks)
+  const [picked, setPicked] = useState(null)
   const [reviewing, setReviewing] = useState(false)
   const [batch, setBatch] = useState(null)
 
@@ -45,15 +52,39 @@ export default function SendPage() {
     [testMode.data],
   )
 
+  // The job these emails are for: only while it is in the address and still open
+  const opening = jobId && job.data?.status === 'approved' ? job.data : null
+  const jobProblem = jobId && !job.loading && !opening
+    ? (job.error || 'This job is no longer open.')
+    : ''
+
+  // From a job's card: tick the HRs at its company that weren't emailed before (up to the limit)
+  const jobPicks = useMemo(() => {
+    if (!opening || !contacts.data || !lastSent.data) return new Set()
+    const ids = contacts.data
+      .filter((c) => c.company_id === opening.company_id && !lastSent.data[c.id])
+      .filter((c) => !allowedEmails || allowedEmails.has(c.email.toLowerCase()))
+      .map((c) => c.id)
+    return new Set(ids.slice(0, MAX_RECIPIENTS))
+  }, [opening, contacts.data, lastSent.data, allowedEmails])
+  
+  const selected = picked ?? jobPicks
+
   const recipients = (contacts.data ?? []).filter((c) => selected.has(c.id))
-  const loading = setup.loading || contacts.loading || profiles.loading || templates.loading || lastSent.loading || testMode.loading
+  const loading = setup.loading || contacts.loading || profiles.loading || templates.loading || lastSent.loading || testMode.loading || job.loading
   const loadError = contacts.error || profiles.error || templates.error || lastSent.error || testMode.error
   const needsDetails = !profiles.loading && profiles.data?.length === 0
 
   function sendMore() {
     setBatch(null)
-    setSelected(new Set())
+    setPicked(new Set())
     lastSent.reload()
+  }
+
+  // "Not for this job": the same page, for no job
+  function leaveJob() {
+    setParams({})
+    setPicked(null)
   }
 
   return (
@@ -67,6 +98,13 @@ export default function SendPage() {
         <Alert tone="info">
           🧪 Test mode is on: only your {allowedEmails.size} test {allowedEmails.size === 1 ? 'email is' : 'emails are'} listed.
           Change it in <Link to="/settings" className="font-semibold text-link hover:underline">Settings</Link>.
+        </Alert>
+      )}
+
+      {jobProblem && (
+        <Alert tone="info">
+          {jobProblem} You can still send emails, they just won’t be linked to a job.{' '}
+          <button type="button" onClick={leaveJob} className="font-semibold text-link hover:underline">Send without a job</button>
         </Alert>
       )}
 
@@ -89,6 +127,17 @@ export default function SendPage() {
         <SendResults batch={batch} onDone={sendMore} />
       ) : (
         <>
+          {opening && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary-soft bg-primary-soft px-4 py-3">
+              <p className="text-[13.5px]">
+                Sending for <strong>{opening.title}</strong> at <strong>{opening.company}</strong>. Its HRs you haven’t
+                emailed yet are ticked below, and <code>{'{{ job_title }}'}</code> in your template becomes “{opening.title}”.
+              </p>
+              <button type="button" onClick={leaveJob} className="text-[13px] font-semibold text-link hover:underline">
+                Not for this job
+              </button>
+            </div>
+          )}
           <div className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2 sm:p-5">
             <Field id="send-profile" label="Your details" hint={`${profile.job_position} · ${profile.experience_years} years · ${profile.skills.join(', ')}`}>
               <Select id="send-profile" value={profile.id} onChange={(e) => setProfileId(Number(e.target.value))}>
@@ -113,7 +162,7 @@ export default function SendPage() {
           <RecipientPicker
             contacts={contacts.data}
             selected={selected}
-            onChange={setSelected}
+            onChange={setPicked}
             lastSent={lastSent.data}
             allowedEmails={allowedEmails}
           />
@@ -140,6 +189,7 @@ export default function SendPage() {
           recipients={recipients}
           templateId={template?.id}
           profileId={profile?.id}
+          jobId={opening?.id ?? null}
           testMode={Boolean(allowedEmails)}
           onSent={(result) => {
             setReviewing(false)

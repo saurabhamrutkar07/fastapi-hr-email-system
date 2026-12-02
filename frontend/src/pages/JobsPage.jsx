@@ -159,7 +159,7 @@ export default function JobsPage() {
             <Alert tone="success">{notice}</Alert>
 
             {/* key: a new tab, or a change, mounts a fresh list, which loads that tab's jobs */}
-            <JobsTab key={`${tab}-${version}`} status={tab} actionsFor={actionsFor} />
+            <JobsTab key={`${tab}-${version}`} status={tab} actionsFor={actionsFor} canAddHr={isAdmin} />
 
             <Modal
                 open={Boolean(formFor)}
@@ -196,7 +196,7 @@ export default function JobsPage() {
 }
 
 // One tab: loads its jobs, then search and a company filter work on them in the browser
-function JobsTab({ status, actionsFor }) {
+function JobsTab({ status, actionsFor, canAddHr }) {
     const jobs = useApi(() => jobsApi.list(status))
     const [search, setSearch] = useState('')
     const [company, setCompany] = useState('')
@@ -262,7 +262,7 @@ function JobsTab({ status, actionsFor }) {
             ) : (
                 <div className="flex flex-col gap-3">
                     {matches.map((job) => (
-                        <JobCard key={job.id} job={job} actions={actionsFor(job)} />
+                        <JobCard key={job.id} job={job} actions={actionsFor(job)} canAddHr={canAddHr} />
                     ))}
                 </div>
             )}
