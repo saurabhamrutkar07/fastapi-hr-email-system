@@ -1,15 +1,11 @@
 """
-The AI extractor's checks (app/ai/extraction.py) and the try script.
+The AI extractor's checks (app/ai/extraction.py).
 
 No model runs here: each test hands check() the kind of JSON a small model
-writes, good and bad, and checks what comes out. The try script test swaps
-the call to Ollama for a fake and checks what would be sent and saved.
+writes, good and bad, and checks what comes out. The inputs, the providers,
+extract() and the try script are tested in test_extractor.py.
 """
-import base64
-import importlib.util
 import json
-import runpy
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -64,7 +60,7 @@ def test_every_field_tells_the_model_what_to_write():
 
 
 def test_prompt_has_its_version_and_spaces_between_sentences():
-    assert PROMPT_VERSION == "extract-v2"
+    assert PROMPT_VERSION == "extract-v3"
     assert "card is not a job opening" in PROMPT
     # Strings side by side are glued together; a missing space would read "written.If"
     assert ".I" not in PROMPT and ".A" not in PROMPT
@@ -201,64 +197,3 @@ def test_validating_without_a_warnings_list_still_cleans():
     # Code that validates directly (no context) gets the clean value, just no warnings
     contact = Contact.model_validate(person(email="bad@", phone="+91 98765 43210"))
     assert contact.email is None and contact.phone == "9876543210"
-
-
-# ---------------------------------------------------------------- the try script
-def load_try_script():
-    path = Path(__file__).resolve().parent.parent / "scripts" / "try_extract.py"
-    spec = importlib.util.spec_from_file_location("try_extract", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_try_script_sends_the_schema_and_saves_the_raw_reply(tmp_path, monkeypatch, capsys):
-    script = load_try_script()
-    image = tmp_path / "card.png"
-    image.write_bytes(b"\x89PNG fake image")
-    model_reply = reply(job=None, contacts=[person(phone="+91 98765 43210", email="Bad@")])
-    sent = {}
-
-    class FakeResponse:
-        def json(self):
-            return {"response": model_reply, "prompt_eval_count": 1125, "eval_count": 88}
-
-    def fake_post(url, json, timeout):
-        sent.update(url=url, body=json, timeout=timeout)
-        return FakeResponse()
-
-    monkeypatch.setattr(script.httpx, "post", fake_post)
-    monkeypatch.chdir(tmp_path)
-    script.main([str(image)])
-
-    # What goes to Ollama: misspelled keys would be ignored by Ollama without an error
-    body = sent["body"]
-    assert sent["url"] == "http://localhost:11434/api/generate"
-    assert sent["timeout"] >= 300                      # a laptop needs 1-2 minutes per image
-    assert body["model"] == "qwen2.5vl:3b"
-    assert body["system"] == PROMPT
-    assert body["format"] == Extraction.model_json_schema()
-    assert body["options"] == {"temperature": 0, "seed": 42}
-    assert body["stream"] is False
-    assert body["images"] == [base64.b64encode(b"\x89PNG fake image").decode()]
-    assert body["prompt"] == "Here are 1 screenshot(s) of the same card or post."
-
-    # What is printed: the cleaned result and the warning
-    out = capsys.readouterr().out
-    assert '"phone": "9876543210"' in out and "doesn't look valid" in out and "1125 tokens in, 88 out" in out
-
-    # What is saved: the raw reply, untouched, with the model and prompt version
-    [saved] = (tmp_path / "ai-runs").glob("*.json")
-    record = json.loads(saved.read_text())
-    assert record["raw"] == model_reply
-    assert record["model"] == "qwen2.5vl:3b" and record["prompt_version"] == PROMPT_VERSION
-    assert record["images"] == [str(image)]
-    assert record["warnings"] == ["email 'Bad@' doesn't look valid, removed"]
-
-
-def test_try_script_needs_at_least_one_image(monkeypatch):
-    script_path = Path(__file__).resolve().parent.parent / "scripts" / "try_extract.py"
-    monkeypatch.setattr("sys.argv", ["try_extract.py"])
-    with pytest.raises(SystemExit) as stop:
-        runpy.run_path(str(script_path), run_name="__main__")
-    assert "Usage" in str(stop.value)

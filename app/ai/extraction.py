@@ -19,13 +19,14 @@ from pydantic import (BaseModel, EmailStr, Field, TypeAdapter, ValidationError,
 
 # Saved with every result, so a wrong answer can be traced to the prompt that gave it.
 # Change the prompt -> bump the version.
-# v1 made up a job from a visiting card; v2 says a card has no job.
-PROMPT_VERSION = "extract-v2"
+# v1 made up a job from a visiting card; v2 says a card has no job;
+# v3 also reads pasted text and PDFs.
+PROMPT_VERSION = "extract-v3"
 PROMPT = (
-    "You read screenshots of visiting cards and job posts for a job seeker. "
+    "You read visiting cards and job posts (screenshots or text) for a job seeker. "
     "Fill in the JSON. Copy names, emails and phone numbers exactly as written. "
     "If a value is not shown, use null. Never guess. "
-    "A visiting card is not a job opening: set job to null unless the screenshot says they are hiring."
+    "A visiting card is not a job opening: set job to null unless it says they are hiring."
 )
 
 # Words a model writes when a value is missing; they all mean null
