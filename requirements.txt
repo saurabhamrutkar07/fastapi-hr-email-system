@@ -33,6 +33,10 @@ xlrd==2.0.2
 pyxlsb==1.0.10
 odfpy==1.4.1
 
+# AI extractor: read text from PDFs, turn scanned pages and big screenshots into small images
+pypdfium2==5.2.0
+pillow==11.3.0
+
 # Tests
 pytest==9.2.0
 pytest-asyncio==1.5.0

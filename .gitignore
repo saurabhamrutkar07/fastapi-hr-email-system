@@ -29,3 +29,6 @@ Thumbs.db
 
 # Database backups (contain all your data)
 *.dump
+
+# Raw AI replies saved by scripts/try_extract.py (for comparing models and prompts)
+ai-runs/

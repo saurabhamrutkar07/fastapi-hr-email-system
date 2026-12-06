@@ -113,3 +113,13 @@ if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET or not GOOGLE_REDIRECT_URI:
     raise RuntimeError("Google OAuth credentials are not fully set. Please specify GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI in your .env file.")
 
 
+
+
+# -----------------------------------------------------------------------------
+# AI extractor (reads HR contacts and jobs from screenshots, text and PDFs)
+# -----------------------------------------------------------------------------
+# Which model does the reading. "ollama" = a local model on the laptop.
+# A cloud provider for the server is added later as one new class in app/ai/providers.py.
+VISION_PROVIDER = os.getenv("VISION_PROVIDER", "ollama")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5vl:3b")
