@@ -1,0 +1,60 @@
+"""
+A small client for ColdReach's own API, used by tools that run on the laptop
+(the review script now, the extraction worker in Step 17).
+
+It goes through the same API as the website, so every rule still applies:
+login, email checks, merging duplicates, linking companies.
+"""
+from typing import Optional
+
+import httpx
+
+LOCAL_URL = "http://localhost:8000"
+LIVE_URL = "https://saurabhamrutkar.com/api"
+
+
+class APIError(Exception):
+    """Something the person running the tool can read and act on."""
+
+
+def reason(response: httpx.Response) -> str:
+    """FastAPI's error detail in plain words: a string, or the first field error."""
+    try:
+        detail = response.json().get("detail")
+    except ValueError:
+        detail = None
+    if isinstance(detail, list) and detail:
+        field = ".".join(str(part) for part in detail[0].get("loc", [])[1:])
+        return f"{field}: {detail[0].get('msg')}" if field else str(detail[0].get("msg"))
+    return str(detail) if detail else f"HTTP {response.status_code}"
+
+
+class ColdReachAPI:
+    def __init__(self, base_url: str = LOCAL_URL, client: Optional[httpx.Client] = None):
+        self.base_url = base_url.rstrip("/")
+        self.client = client or httpx.Client(base_url=self.base_url, timeout=30)
+
+    def request(self, method: str, path: str, **kwargs) -> dict:
+        try:
+            response = self.client.request(method, path, **kwargs)
+        except httpx.HTTPError:
+            raise APIError(f"Can't reach {self.base_url}. Is the backend (or the server) running?")
+        if response.status_code == 429:
+            raise APIError("Too many tries. Wait a minute and try again.")
+        if response.status_code >= 400:
+            raise APIError(reason(response))
+        return response.json()
+
+    def login(self, email: str, password: str) -> dict:
+        """Signs in and keeps the access token in memory only. Returns who signed in."""
+        #print(email, password)
+        try:
+            token = self.request("POST", "/auth/login", json={"email": email, "password": password})["access_token"]
+        except APIError as error:
+            raise APIError(f"Login failed: {error}")
+        self.client.headers["Authorization"] = f"Bearer {token}"
+        return self.request("GET", "/users/me")
+
+    def add_contact(self, payload: dict) -> dict:
+        """Adds one HR contact; the reply says whether it was new or merged into an existing one."""
+        return self.request("POST", "/hr-contacts/v2/add", json=payload)

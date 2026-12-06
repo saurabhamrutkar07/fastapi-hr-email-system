@@ -6,11 +6,15 @@ One call from any input to checked JSON:
 
 Source -> the provider (whichever model .env picks) -> check() -> the
 grounding check -> Result with everything needed to review and to audit it.
+save_run() keeps the raw reply on the laptop in ai-runs/ (kept out of git).
 """
+import json
 import re
 import time
 from dataclasses import dataclass
-from typing import Optional
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, Union
 
 from app.ai.extraction import PROMPT, PROMPT_VERSION, Extraction, check
 from app.ai.inputs import Source
@@ -67,3 +71,15 @@ def extract(source: Source, provider: Optional[VisionProvider] = None) -> Result
     return Result(extraction=extraction, warnings=warnings, raw=reply.raw, model=reply.model,
                   prompt_version=PROMPT_VERSION, source_kind=source.kind,
                   tokens_in=reply.tokens_in, tokens_out=reply.tokens_out, seconds=seconds)
+
+
+def save_run(result: Result, given: Union[list[str], str], folder: Path = Path("ai-runs")) -> Path:
+    """Keep the raw reply for audit and for comparing models and prompts later."""
+    folder.mkdir(exist_ok=True)
+    saved = folder / f"{datetime.now():%Y%m%d-%H%M%S}.json"
+    saved.write_text(json.dumps({
+        "model": result.model, "prompt_version": result.prompt_version,
+        "input": given, "source_kind": result.source_kind,
+        "seconds": result.seconds, "raw": result.raw, "warnings": result.warnings,
+    }, indent=2))
+    return saved
