@@ -76,7 +76,7 @@ def test_the_default_provider_is_the_local_ollama():
     provider = get_provider()
     assert isinstance(provider, OllamaProvider)
     assert provider.url == "http://localhost:11434/api/generate"
-    assert provider.model == "qwen2.5vl:3b"
+    assert provider.model == "qwen2.5vl:7b"
 
 
 def test_the_provider_name_ignores_spaces_and_capitals():
@@ -117,12 +117,12 @@ def test_ollama_gets_exactly_the_right_request(monkeypatch):
 
     # Ollama ignores keys it doesn't know, so a misspelled key would pass silently
     assert sent["body"] == {
-        "model": "qwen2.5vl:3b", "system": "the rules", "prompt": "the request", "images": ["aW1n"],
+        "model": "qwen2.5vl:7b", "system": "the rules", "prompt": "the request", "images": ["aW1n"],
         "format": {"type": "object"}, "options": {"temperature": 0, "seed": 42}, "stream": False,
     }
     assert sent["url"] == "http://localhost:11434/api/generate"
-    assert sent["timeout"] >= 300                      # a laptop needs 1-2 minutes per image
-    assert reply == Reply(raw='{"ok": true}', model="qwen2.5vl:3b", tokens_in=1125, tokens_out=88)
+    assert sent["timeout"] >= 300                      # a laptop needs 3-4 minutes per screenshot
+    assert reply == Reply(raw='{"ok": true}', model="qwen2.5vl:7b", tokens_in=1125, tokens_out=88)
 
 
 def test_missing_token_counts_become_zero(monkeypatch):
@@ -132,7 +132,7 @@ def test_missing_token_counts_become_zero(monkeypatch):
 
 
 def test_an_ollama_error_stops_with_the_status(monkeypatch):
-    fake_ollama(monkeypatch, status=404, answer={"error": "model 'qwen2.5vl:3b' not found"})
+    fake_ollama(monkeypatch, status=404, answer={"error": "model 'qwen2.5vl:7b' not found"})
     with pytest.raises(httpx.HTTPStatusError, match="404"):
         OllamaProvider().read("p", "r", [], {})
 

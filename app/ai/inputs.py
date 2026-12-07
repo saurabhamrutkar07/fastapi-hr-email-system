@@ -1,8 +1,8 @@
 """
 Turns what the user gives (screenshots, pasted text, a PDF) into one Source.
 
-Text is always preferred: ~200 tokens and ~30 s, against ~1,000 tokens and
-~60 s for each image on the laptop. A PDF is read as text first; only a
+Text is always preferred: ~200 tokens and ~30 s, against ~2,000 tokens and
+~3.5 minutes for each screenshot on the laptop (7b model). A PDF is read as text first; only a
 scanned PDF (pictures of pages, no text inside) is sent as images.
 """
 import base64

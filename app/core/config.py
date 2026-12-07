@@ -122,4 +122,7 @@ if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET or not GOOGLE_REDIRECT_URI:
 # A cloud provider for the server is added later as one new class in app/ai/providers.py.
 VISION_PROVIDER = os.getenv("VISION_PROVIDER", "ollama")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5vl:3b")
+# 7b, measured on 9 real posts: 91% of fields right and every email read correctly,
+# against 70% and 2 of 5 emails misread from images for 3b (scripts/eval_extract.py).
+# It needs ~9 GB of free RAM and takes ~3.5 minutes per screenshot on the laptop.
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5vl:7b")

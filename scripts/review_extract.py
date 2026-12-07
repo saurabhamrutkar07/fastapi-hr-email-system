@@ -72,7 +72,7 @@ def main(argv: list[str], ask=input, secret=getpass.getpass, api_class=ColdReach
     except (ValueError, OSError) as error:
         sys.exit(f"Can't read the input: {error}")
 
-    print("Reading with the AI (a screenshot takes 1-2 minutes on the laptop)...")
+    print("Reading with the AI (a screenshot takes 3-4 minutes on the laptop)...")
     result = extract(source)
     save_run(result, args.files or "text")
     for warning in result.warnings:
