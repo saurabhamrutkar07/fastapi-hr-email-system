@@ -41,7 +41,7 @@ class OllamaProvider:
     def __init__(self, url: str = OLLAMA_URL, model: str = OLLAMA_MODEL, timeout: float = 600):
         self.url = url.rstrip("/") + "/api/generate"
         self.model = model
-        self.timeout = timeout      # a laptop needs 1-2 minutes per image
+        self.timeout = timeout      # a laptop needs 3-4 minutes per screenshot
 
     def read(self, prompt: str, request: str, images: list[str], schema: dict) -> Reply:
         body = {
