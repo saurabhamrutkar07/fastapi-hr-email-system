@@ -29,6 +29,7 @@ from app.api.sender_profiles import router as sender_profiles_router
 from app.api.test_mode import router as test_mode_router
 from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
+from app.api.extractions import router as extractions_router
 
 
 # ============================================================
@@ -224,3 +225,10 @@ app.include_router(
     tags=["Jobs"],
 )
 
+
+# AI uploads (Step 17): screenshots, a PDF or text, read by the laptop worker
+app.include_router(
+    extractions_router,
+    prefix="/extractions",
+    tags=["AI uploads"],
+)

@@ -38,6 +38,7 @@ from sqlalchemy import (
     UniqueConstraint,
     CheckConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -314,6 +315,80 @@ class JobApplication(Base):
     status = Column(String(20), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+# An upload's journey: the AI reads it, the uploader checks it, an admin decides
+EXTRACTION_STATUSES = ("queued", "processing", "done", "failed", "submitted", "approved", "rejected", "discarded")
+
+
+class ExtractionJob(Base):
+    """
+    One upload (screenshots, a PDF or pasted text) for the AI to read.
+
+    status:  queued -> processing -> done -> submitted -> approved or rejected
+             processing -> failed after 3 tries; done -> discarded by the uploader
+    The table is the queue: the laptop worker claims the oldest queued job and
+    holds it with a lease (locked_at); a lease that runs out puts it back.
+    Until an admin approves it, only the uploader and admins can see it.
+    """
+
+    __tablename__ = "extraction_jobs"
+    __table_args__ = (
+        CheckConstraint(f"status IN {EXTRACTION_STATUSES}", name="ck_extraction_jobs_status"),
+        CheckConstraint("file_keys IS NOT NULL OR text IS NOT NULL", name="ck_extraction_jobs_input"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="queued", server_default="queued", index=True)
+
+    # What was uploaded: files in S3, or pasted text
+    file_keys = Column(JSONB, nullable=True)                    # S3 keys: up to 4 screenshots or 1 PDF
+    file_names = Column(JSONB, nullable=True)                   # the names on the user's device, for display
+    text = Column(Text, nullable=True)
+    file_hash = Column(String(64), nullable=True, index=True)   # SHA-256: the same upload twice is caught
+
+    # The worker's lease
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    locked_by = Column(String(100), nullable=True)              # which worker holds it
+    error = Column(String(500), nullable=True)                  # why it failed, shown to the uploader
+
+    # What the AI found (the raw reply is kept for audit and for comparing models)
+    raw = Column(Text, nullable=True)
+    result = Column(JSONB, nullable=True)                       # the cleaned result; the uploader's fixes are saved here
+    warnings = Column(JSONB, nullable=True)
+    source_kind = Column(String(10), nullable=True)             # images, text, pdf-text or pdf-scan
+    model = Column(String(50), nullable=True)
+    prompt_version = Column(String(30), nullable=True)
+    tokens_in = Column(Integer, nullable=True)
+    tokens_out = Column(Integer, nullable=True)
+    seconds = Column(Float, nullable=True)
+
+    # The review
+    submitted_at = Column(DateTime(timezone=True), nullable=True)
+    reviewed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    reject_reason = Column(String(300), nullable=True)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)   # the job made on approval
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)                  # when the AI finished
+
+
+class JobContact(Base):
+    """
+    Which HRs posted or handle a job: one HR can have many jobs, one job many HRs.
+    Set when an admin approves an upload, so a job shows who posted it even when
+    the HR works for an agency and not for the hiring company.
+    """
+
+    __tablename__ = "job_contacts"
+
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    contact_id = Column(Integer, ForeignKey("hr_contacts_v2.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
 
 class HRContactsV2(Base):
     """
