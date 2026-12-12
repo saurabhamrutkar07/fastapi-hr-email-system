@@ -1,6 +1,6 @@
 """
 A small client for ColdReach's own API, used by tools that run on the laptop
-(the review script now, the extraction worker in Step 17).
+(the review script, and the laptop worker that reads uploads).
 
 It goes through the same API as the website, so every rule still applies:
 login, email checks, merging duplicates, linking companies.
@@ -43,7 +43,7 @@ class ColdReachAPI:
             raise APIError("Too many tries. Wait a minute and try again.")
         if response.status_code >= 400:
             raise APIError(reason(response))
-        return response.json()
+        return response.json() if response.content else None   # 204 = nothing to send back
 
     def login(self, email: str, password: str) -> dict:
         """Signs in and keeps the access token in memory only. Returns who signed in."""
@@ -58,3 +58,33 @@ class ColdReachAPI:
     def add_contact(self, payload: dict) -> dict:
         """Adds one HR contact; the reply says whether it was new or merged into an existing one."""
         return self.request("POST", "/hr-contacts/v2/add", json=payload)
+
+
+class WorkerAPI(ColdReachAPI):
+    """The laptop worker's side of /worker/*: it signs in with its own worker token, not a user's login."""
+
+    def __init__(self, base_url: str, token: str, client: Optional[httpx.Client] = None):
+        super().__init__(base_url, client)
+        self.client.headers["Authorization"] = f"Bearer {token}"
+
+    def claim(self) -> Optional[dict]:
+        """The next upload to read, or None when there is nothing to do."""
+        return self.request("POST", "/worker/claim")
+
+    def renew(self, job_id: int) -> dict:
+        return self.request("POST", f"/worker/jobs/{job_id}/renew")
+
+    def result(self, job_id: int, payload: dict) -> dict:
+        return self.request("POST", f"/worker/jobs/{job_id}/result", json=payload)
+
+    def fail(self, job_id: int, error: str) -> dict:
+        return self.request("POST", f"/worker/jobs/{job_id}/fail", json={"error": error[:500]})
+
+    def download(self, url: str) -> bytes:
+        """A file from its private S3 link (straight from S3, not through our server)."""
+        try:
+            response = httpx.get(url, timeout=60)
+            response.raise_for_status()
+        except httpx.HTTPError:
+            raise APIError("Couldn't download the uploaded file (its link may have run out).")
+        return response.content
