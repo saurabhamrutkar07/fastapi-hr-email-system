@@ -5,6 +5,9 @@ export const extractionsApi = {
   // Newest first: my uploads (an admin gets everyone's)
   list: () => api.get('/extractions').then((res) => res.data),
 
+  // Is the laptop worker on? -> { online, last_seen }
+  aiStatus: () => api.get('/extractions/ai-status').then((res) => res.data),
+
   // 1 to 4 screenshots, or one PDF -> the new upload, queued
   uploadFiles: (files) => {
     const body = new FormData()
