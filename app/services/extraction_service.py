@@ -5,22 +5,29 @@ queued for the laptop worker to read.
 Who sees an upload: only the person who uploaded it, and admins. It holds the
 AI's raw result with every email, so nobody else ever sees it; approving it
 saves the HRs and the job to their own tables, where the usual masking applies.
+
+Limits (admins have none): 20 uploads in 24 hours, and 5 waiting for the AI at
+once, so one person can't fill the queue for everyone.
 """
 import hashlib
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.inputs import MAX_IMAGES, MAX_TEXT
 from app.core.s3_storage import s3_storage
-from app.models.models import ExtractionJob, User
+from app.models.models import ExtractionJob, User, WorkerToken
 
 MAX_FILE_BYTES = 5 * 1024 * 1024        # 5 MB, the same as a resume
 MIN_TEXT = 20                           # shorter than this can't hold a job or an HR
+DAILY_UPLOADS = 20                      # per person in 24 hours
+WAITING_UPLOADS = 5                     # waiting or being read at once: about 15 minutes of AI work
+ONLINE_WINDOW = timedelta(minutes=2)    # the worker asks every 10 s, and renews every 60 s while reading
 
 # What each type of file starts with: the name a browser sends can't be trusted
 SIGNATURES = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8", ".webp": b"RIFF", ".pdf": b"%PDF"}
@@ -86,7 +93,22 @@ def to_response(job: ExtractionJob, uploader: str, viewer: User) -> dict:
 
 
 # ---------------------------------------------------------------- uploading
+async def check_limits(db: AsyncSession, viewer: User) -> None:
+    """429 when this person sent 20 uploads in the last 24 hours, or has 5 still waiting. Admins have no limit."""
+    if is_admin(viewer):
+        return
+    mine = select(func.count()).select_from(ExtractionJob).where(ExtractionJob.user_id == viewer.id)
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    if await db.scalar(mine.where(ExtractionJob.created_at >= since)) >= DAILY_UPLOADS:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"You can send {DAILY_UPLOADS} uploads a day. Try again tomorrow.")
+    if await db.scalar(mine.where(ExtractionJob.status.in_(("queued", "processing")))) >= WAITING_UPLOADS:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"You have {WAITING_UPLOADS} uploads waiting for the AI. Send more once they are read.")
+
+
 async def create_extraction(db: AsyncSession, viewer: User, files: list[UploadFile], text: Optional[str]) -> dict:
+    await check_limits(db, viewer)
     text = (text or "").strip() or None
     if bool(files) == bool(text):
         raise bad_request("Send screenshots or a PDF, or paste text: one of the two.")
@@ -148,3 +170,11 @@ async def get_extraction(db: AsyncSession, extraction_id: int, viewer: User) -> 
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found.")
     return to_response(row[0], row[1], viewer)
+
+
+# ---------------------------------------------------------------- is the AI on?
+async def ai_status(db: AsyncSession) -> dict:
+    """Online when a worker (not revoked) asked for work or renewed in the last 2 minutes."""
+    last_seen = await db.scalar(select(func.max(WorkerToken.last_used_at)).where(WorkerToken.revoked_at.is_(None)))
+    online = last_seen is not None and last_seen >= datetime.now(timezone.utc) - ONLINE_WINDOW
+    return {"online": online, "last_seen": last_seen}

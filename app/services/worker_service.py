@@ -42,8 +42,9 @@ def give_up(job: ExtractionJob, reason: str) -> None:
 
 
 # ---------------------------------------------------------------- taking a job
-async def claim(db: AsyncSession, worker: WorkerToken) -> dict | None:
-    """The oldest upload waiting for the AI, or one whose worker stopped renewing. None if there is none."""
+async def claim(db: AsyncSession, worker: WorkerToken, gave_up: list[int] | None = None) -> dict | None:
+    """The oldest upload waiting for the AI, or one whose worker stopped renewing. None if there is none.
+    gave_up: the ids of uploads failed here for good (their uploader gets an email) are added to it."""
     while True:
         job = (await db.execute(
             select(ExtractionJob)
@@ -58,6 +59,8 @@ async def claim(db: AsyncSession, worker: WorkerToken) -> dict | None:
         if job.attempts >= MAX_ATTEMPTS:            # its last worker stopped too: don't loop forever
             give_up(job, "The AI stopped 3 times while reading this upload.")
             await db.commit()
+            if gave_up is not None:
+                gave_up.append(job.id)
             continue
         job.status, job.locked_at, job.locked_by = "processing", now(), worker.name
         job.attempts += 1
