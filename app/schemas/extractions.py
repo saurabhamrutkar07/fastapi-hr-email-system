@@ -2,6 +2,7 @@
 AI uploads (app/api/extractions.py).
 
 ExtractionResponse: one upload as the API returns it, to its uploader or an admin
+AiStatus:           is the laptop worker on right now?
 """
 from datetime import datetime
 from typing import Literal, Optional
@@ -25,3 +26,8 @@ class ExtractionResponse(BaseModel):
     reject_reason: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None
+
+
+class AiStatus(BaseModel):
+    online: bool
+    last_seen: Optional[datetime] = None    # when a worker last asked for work

@@ -30,6 +30,7 @@ from app.api.test_mode import router as test_mode_router
 from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.extractions import router as extractions_router
+from app.api.worker import router as worker_router
 
 
 # ============================================================
@@ -231,4 +232,11 @@ app.include_router(
     extractions_router,
     prefix="/extractions",
     tags=["AI uploads"],
+)
+
+# The laptop worker (Step 17): reads uploads with the local AI; only a worker token opens these
+app.include_router(
+    worker_router,
+    prefix="/worker",
+    tags=["Laptop worker"],
 )

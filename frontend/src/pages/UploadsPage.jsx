@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getErrorMessage } from '../api/client'
 import { extractionsApi } from '../api/extractions'
 import { useAuth } from '../auth/context'
@@ -15,6 +15,8 @@ const MAX_SCREENSHOTS = 4
 const MIN_TEXT = 20
 const MAX_TEXT = 20000
 const TYPES = ['.png', '.jpg', '.jpeg', '.webp', '.pdf']
+const CHECK_EVERY_MS = 10_000 // how often the page asks again while an upload is waiting
+const WAITING = ['queued', 'processing']
 
 // The same rules the server checks, so a mistake shows before anything is sent
 function problemWith(files) {
@@ -33,12 +35,28 @@ export default function UploadsPage() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
   const uploads = useApi(extractionsApi.list)
+  const ai = useApi(extractionsApi.aiStatus)
   const [tab, setTab] = useState('files')
   const [files, setFiles] = useState([])
   const [text, setText] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
+
+  // While an upload waits for the AI (or the last check failed), ask again every 10 s,
+  // quietly, and not while the tab is hidden. Nothing waiting: no more requests.
+  const waiting = Boolean(uploads.error) || (uploads.data ?? []).some((u) => WAITING.includes(u.status))
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setInterval(() => {
+      if (document.hidden) return
+      uploads.refresh()
+      ai.refresh()
+    }, CHECK_EVERY_MS)
+    return () => clearInterval(timer)
+    // uploads and ai are new objects each render; only `waiting` decides
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting])
 
   function changeTab(next) {
     setTab(next)
@@ -72,8 +90,9 @@ export default function UploadsPage() {
       await (tab === 'files' ? extractionsApi.uploadFiles(files) : extractionsApi.uploadText(trimmed))
       setFiles([])
       setText('')
-      setNotice('Uploaded. The AI reads it when the laptop worker is on; you’ll check what it found here.')
+      setNotice('Uploaded. The AI reads it when the laptop worker is on; you’ll get an email when it’s ready to check.')
       uploads.reload()
+      ai.refresh()
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
@@ -107,6 +126,12 @@ export default function UploadsPage() {
         ))}
       </div>
 
+      {ai.data && !ai.data.online && (
+        <Alert tone="info">
+          The AI is offline right now. Uploads wait in line and are read when the laptop worker is back on.
+          {ai.data.last_seen && ` Last seen ${formatDateTime(ai.data.last_seen)}.`}
+        </Alert>
+      )}
       <Alert tone="success">{notice}</Alert>
       <Alert>{error}</Alert>
 

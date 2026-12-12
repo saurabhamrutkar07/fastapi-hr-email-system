@@ -390,6 +390,23 @@ class JobContact(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class WorkerToken(Base):
+    """
+    The key of one laptop worker (the AI reader). Like a GitHub token: shown
+    once when made, only its SHA-256 is kept, it can be revoked without a
+    restart, and last_used_at shows when that worker last asked for work.
+    """
+
+    __tablename__ = "worker_tokens"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False, unique=True)            # e.g. "saurabh-laptop"
+    token_hash = Column(String(64), nullable=False, unique=True)       # SHA-256 of the token, never the token
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)         # set = the token stops working
+
+
 class HRContactsV2(Base):
     """
     Fresh HR Contacts Table (v2).

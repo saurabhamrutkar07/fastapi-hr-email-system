@@ -197,3 +197,29 @@ def test_validating_without_a_warnings_list_still_cleans():
     # Code that validates directly (no context) gets the clean value, just no warnings
     contact = Contact.model_validate(person(email="bad@", phone="+91 98765 43210"))
     assert contact.email is None and contact.phone == "9876543210"
+
+
+# ---------------------------------------------------------------- one email on several contacts
+def test_an_email_on_several_contacts_stays_on_the_first_only():
+    tagged = [person(name=n, email="talent@linkageit.com") for n in ["Sneha", "Mansi", "Leena"]]
+    result, warnings = check(reply(contacts=tagged))
+    assert [(c.name, c.email) for c in result.contacts] == [
+        ("Sneha", "talent@linkageit.com"), ("Mansi", None), ("Leena", None)]
+    assert warnings == ["email 'talent@linkageit.com' was on 3 contacts, kept on the first"]
+
+
+def test_the_same_email_in_different_case_counts_as_one():
+    result, warnings = check(reply(contacts=[person(email="Priya@Zoho.com"), person(name="Copy", email="priya@zoho.com")]))
+    assert [c.email for c in result.contacts] == ["priya@zoho.com", None] and len(warnings) == 1
+
+
+def test_a_copy_left_with_nothing_is_then_dropped():
+    copy = person(name=None, job_title=None, email="rahul@example.org")
+    result, warnings = check(reply(contacts=[person(), copy]))
+    assert len(result.contacts) == 1
+    assert warnings == ["email 'rahul@example.org' was on 2 contacts, kept on the first", "1 empty contact(s) removed"]
+
+
+def test_different_emails_are_all_kept():
+    result, warnings = check(reply(contacts=[person(), person(name="Priya", email="priya@example.com")]))
+    assert [c.email for c in result.contacts] == ["rahul@example.org", "priya@example.com"] and warnings == []

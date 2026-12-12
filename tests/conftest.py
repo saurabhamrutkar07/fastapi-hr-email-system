@@ -55,6 +55,7 @@ from sqlalchemy import text  # noqa: E402
 import app.api.auth as auth_api  # noqa: E402
 import app.api.smtp_credentials as smtp_api  # noqa: E402
 import app.services.send_service as send_service  # noqa: E402
+import app.services.upload_notices as upload_notices  # noqa: E402
 from app.core.s3_storage import s3_storage  # noqa: E402
 from app.database.database import engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -93,6 +94,8 @@ class Fakes:
         self.s3 = {}                 # S3 key -> file bytes
         self.gmail = "ok"            # "ok" | "wrong_password" | "down"
         self.otp_mail_down = False   # True = our OTP email can't be sent
+        self.notices = []            # "upload is ready / couldn't be read" emails from our own account
+        self.notice_mail_down = False  # True = those emails can't be sent
         self.google_user = {"sub": "google-1", "email": "google.user@example.com",
                             "email_verified": True, "name": "Google User"}
 
@@ -121,6 +124,14 @@ def fakes(monkeypatch):
         f.otp[to_email] = re.search(r"\b(\d{6})\b", body).group(1)
 
     monkeypatch.setattr(auth_api, "send_email", fake_otp_email)
+
+    # Our own email to an uploader when the AI has finished with their upload
+    def fake_notice_email(to_email, subject, body, **kwargs):
+        if f.notice_mail_down:
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+        f.notices.append({"to": to_email, "subject": subject, "body": body})
+
+    monkeypatch.setattr(upload_notices, "send_email", fake_notice_email)
 
     # Gmail settings page: "check this App Password" and "send me a test email"
     def fake_gmail_login(*args, **kwargs):

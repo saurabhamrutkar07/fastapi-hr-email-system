@@ -12,6 +12,7 @@ Every field is required but may be null, so the model has to decide about
 each one ("is there an email?") instead of quietly leaving it out.
 """
 import re
+from collections import Counter
 from typing import Optional
 
 from pydantic import (BaseModel, EmailStr, Field, TypeAdapter, ValidationError,
@@ -102,6 +103,15 @@ class Extraction(Cleaned):
 
     @model_validator(mode="after")
     def drop_empty_parts(self, info: ValidationInfo) -> "Extraction":
+        # One email on several contacts (e.g. people tagged in a post given the post's email)
+        # belongs to the first of them only
+        counts = Counter(c.email for c in self.contacts if c.email)
+        for email, times in counts.items():
+            if times > 1:
+                warn(info, f"email {email!r} was on {times} contacts, kept on the first")
+                for contact in [c for c in self.contacts if c.email == email][1:]:
+                    contact.email = None
+
         # A contact left with no name, email or phone tells us nothing
         kept = [c for c in self.contacts if c.name or c.email or c.phone]
         if len(kept) < len(self.contacts):

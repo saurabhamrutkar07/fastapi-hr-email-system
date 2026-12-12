@@ -9,7 +9,8 @@ import { getErrorMessage } from "../api/client";
         stats.error -> a readable message, or ''
         stats.data -> the response body once it arrives 
         stats.reload() -> fetch again (for a "Try again" button)
-    
+        stats.refresh() -> fetch again quietly, keeping what's shown (for a page that updates itself)
+
 */
 
 export default function useApi(load){
@@ -37,5 +38,9 @@ export default function useApi(load){
         setState((prev) => ({...prev, error:'', loading:true}))
         setAttempt((n)=> n+1)
     }
-    return {...state,reload}
+
+    function refresh(){
+        setAttempt((n)=> n+1)
+    }
+    return {...state,reload,refresh}
 }
