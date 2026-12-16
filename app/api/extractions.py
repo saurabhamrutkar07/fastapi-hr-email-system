@@ -4,7 +4,15 @@ AI uploads API (app/api/extractions.py). Every route needs a signed-in user.
 - POST /extractions          upload screenshots or a PDF ("files"), or paste text ("text"); queued for the AI
 - GET  /extractions          my uploads, newest first (admins see everyone's); ?status=
 - GET  /extractions/ai-status   is the laptop worker on? (so the page can say "AI offline")
-- GET  /extractions/{id}     one upload: its uploader or an admin, 404 for anyone else
+- GET  /extractions/{id}     one upload with what the AI found: its uploader or an admin, 404 for anyone else
+- PUT  /extractions/{id}/result    fix what the AI found (while it's "done")
+- POST /extractions/{id}/submit    send it to an admin to approve
+- POST /extractions/{id}/discard   throw it away
+
+Admins only:
+- GET  /extractions/{id}/preview   what approving would save, and what is already saved
+- POST /extractions/{id}/approve   save its HRs, company and job
+- POST /extractions/{id}/reject    with a reason; final
 
 The rules themselves live in app/services/extraction_service.py.
 """
@@ -13,10 +21,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import User
-from app.schemas.extractions import AiStatus, ExtractionResponse, ExtractionStatus
+from app.schemas.extractions import (AiStatus, ApprovalResult, ExtractionDetail, ExtractionResponse,
+                                     ExtractionStatus, ResultEdit, ReviewPreview)
+from app.schemas.jobs import RejectRequest
 from app.services import extraction_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -50,7 +60,42 @@ async def ai_status(db: AsyncSession = Depends(get_db)):
     return await extraction_service.ai_status(db)
 
 
-@router.get("/{extraction_id}", response_model=ExtractionResponse)
+@router.get("/{extraction_id}", response_model=ExtractionDetail)
 async def get_upload(extraction_id: int, current_user: User = Depends(get_current_user),
                      db: AsyncSession = Depends(get_db)):
     return await extraction_service.get_extraction(db, extraction_id, current_user)
+
+
+@router.put("/{extraction_id}/result", response_model=ExtractionDetail)
+async def save_edits(extraction_id: int, edit: ResultEdit, current_user: User = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)):
+    return await extraction_service.save_edits(db, extraction_id, current_user, edit)
+
+
+@router.post("/{extraction_id}/submit", response_model=ExtractionDetail)
+async def submit(extraction_id: int, current_user: User = Depends(get_current_user),
+                 db: AsyncSession = Depends(get_db)):
+    return await extraction_service.submit(db, extraction_id, current_user)
+
+
+@router.post("/{extraction_id}/discard", response_model=ExtractionDetail)
+async def discard(extraction_id: int, current_user: User = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)):
+    return await extraction_service.discard(db, extraction_id, current_user)
+
+
+# ---------------------------------------------------------------- admins
+@router.get("/{extraction_id}/preview", response_model=ReviewPreview)
+async def preview(extraction_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    return await extraction_service.preview(db, extraction_id)
+
+
+@router.post("/{extraction_id}/approve", response_model=ApprovalResult)
+async def approve(extraction_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    return await extraction_service.approve(db, extraction_id, admin)
+
+
+@router.post("/{extraction_id}/reject", response_model=ExtractionDetail)
+async def reject(extraction_id: int, payload: RejectRequest, admin: User = Depends(require_admin),
+                 db: AsyncSession = Depends(get_db)):
+    return await extraction_service.reject(db, extraction_id, payload.reason, admin)

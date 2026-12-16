@@ -230,7 +230,7 @@ async def get_all_fresh_recruiters(session: AsyncSession) -> list[HRContactsV2]:
     return result.scalars().all()
 
 
-async def add_fresh_hr_contact(session: AsyncSession,payload) -> tuple[HRContactsV2, bool]:
+async def add_fresh_hr_contact(session: AsyncSession,payload, commit: bool = True) -> tuple[HRContactsV2, bool]:
     """
     Inserts a single fresh HR contact into `hr_contacts_v2`, plus any
     `additional_emails`/`additional_phones` into the `hr_contact_emails`/
@@ -249,6 +249,9 @@ async def add_fresh_hr_contact(session: AsyncSession,payload) -> tuple[HRContact
         uses this to tell the user which one actually happened, instead
         of always saying "added successfully" even when nothing new was
         created.
+
+    commit=False only flushes, so the caller can save several things in
+    one transaction (approving an AI upload: its HRs and its job together).
     """
     emails = _dedupe_preserve_order(
         [payload.email, *getattr(payload, "additional_emails", [])]
@@ -290,6 +293,9 @@ async def add_fresh_hr_contact(session: AsyncSession,payload) -> tuple[HRContact
     # ------------------------------------------------------------
     await _add_contact_emails_and_phones(session, hr, emails, phones)
 
+    if not commit:
+        await session.flush()
+        return hr, is_new_contact
     await session.commit()
     await session.refresh(hr)
     return hr, is_new_contact

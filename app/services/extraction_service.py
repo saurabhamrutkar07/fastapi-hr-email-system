@@ -8,26 +8,42 @@ saves the HRs and the job to their own tables, where the usual masking applies.
 
 Limits (admins have none): 20 uploads in 24 hours, and 5 waiting for the AI at
 once, so one person can't fill the queue for everyone.
+
+Checking (the uploader): fix what the AI found (the AI's own reply stays in
+`raw`), then send it to an admin, or discard it. Fixes go through the same
+rules as the AI's answer, so a bad email can't get in by hand either.
+
+Reviewing (admins): a preview says what approving would save and what is
+already saved; approving saves the HRs, the company and the job in one
+transaction (all or nothing); rejecting is final (upload it again).
 """
 import hashlib
 import uuid
+from collections import defaultdict
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.extraction import Contact, Extraction
 from app.ai.inputs import MAX_IMAGES, MAX_TEXT
+from app.core.company_names import clean_company_name, company_key
 from app.core.s3_storage import s3_storage
-from app.models.models import ExtractionJob, User, WorkerToken
+from app.database.repositories import add_fresh_hr_contact, find_existing_contact_by_email_or_phone, get_or_create_company
+from app.models.models import Company, ExtractionJob, Job, JobContact, User, WorkerToken
+from app.schemas.extractions import ResultEdit
+from app.services import job_service
 
 MAX_FILE_BYTES = 5 * 1024 * 1024        # 5 MB, the same as a resume
 MIN_TEXT = 20                           # shorter than this can't hold a job or an HR
 DAILY_UPLOADS = 20                      # per person in 24 hours
 WAITING_UPLOADS = 5                     # waiting or being read at once: about 15 minutes of AI work
 ONLINE_WINDOW = timedelta(minutes=2)    # the worker asks every 10 s, and renews every 60 s while reading
+LINK_SECONDS = 10 * 60                  # how long a file's link on the upload's page works
 
 # What each type of file starts with: the name a browser sends can't be trusted
 SIGNATURES = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8", ".webp": b"RIFF", ".pdf": b"%PDF"}
@@ -90,6 +106,13 @@ def to_response(job: ExtractionJob, uploader: str, viewer: User) -> dict:
         "error": job.error, "reject_reason": job.reject_reason,
         "created_at": job.created_at, "finished_at": job.finished_at,
     }
+
+
+def to_detail(job: ExtractionJob, uploader: str, viewer: User) -> dict:
+    files = [{"name": name, "url": s3_storage.generate_presigned_url(key, expires_in=LINK_SECONDS)}
+             for name, key in zip(job.file_names or [], job.file_keys or [])]
+    return {**to_response(job, uploader, viewer), "result": job.result, "warnings": job.warnings or [],
+            "files": files, "submitted_at": job.submitted_at}
 
 
 # ---------------------------------------------------------------- uploading
@@ -169,7 +192,192 @@ async def get_extraction(db: AsyncSession, extraction_id: int, viewer: User) -> 
     row = (await db.execute(query)).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found.")
-    return to_response(row[0], row[1], viewer)
+    return to_detail(row[0], row[1], viewer)
+
+
+# ---------------------------------------------------------------- checking (the uploader)
+async def locked(db: AsyncSession, extraction_id: int, viewer: User) -> ExtractionJob:
+    """The upload, locked until commit so two changes can't cross. Mine only (an admin's: anyone's), else 404."""
+    query = select(ExtractionJob).where(ExtractionJob.id == extraction_id).with_for_update()
+    if not is_admin(viewer):
+        query = query.where(ExtractionJob.user_id == viewer.id)
+    job = await db.scalar(query)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found.")
+    return job
+
+
+def must_be(job: ExtractionJob, wanted: tuple, action: str) -> None:
+    if job.status not in wanted:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"Upload #{job.id} is {job.status}, so it can't be {action}.")
+
+
+def clean_edits(edit: ResultEdit) -> dict:
+    """The AI's rules for the uploader's fixes too. 422 for a bad email or phone,
+    or one email or phone on two contacts (it can belong to one HR only)."""
+    problems = []
+    contacts = [Contact.model_validate(c.model_dump(), context={"warnings": problems}) for c in edit.contacts]
+    problems = [p.removesuffix(", removed") for p in problems]
+    for kind in ("email", "phone"):
+        owners = defaultdict(list)
+        for contact in contacts:
+            if getattr(contact, kind):
+                owners[getattr(contact, kind)].append(contact.name or "no name")
+        problems += [f"{value} is on {len(names)} contacts ({', '.join(names)}): one {kind} can belong to one contact only"
+                     for value, names in owners.items() if len(names) > 1]
+    if problems:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="; ".join(problems) + ".")
+    # Empty contacts, and a job with no title or description, are dropped here
+    return Extraction.model_validate(edit.model_dump()).model_dump()
+
+
+def can_save(result: Optional[dict]) -> bool:
+    """Approving saves HRs with a name and an email, and a job with a company and a title."""
+    result = result or {}
+    contacts = any(c["name"] and c["email"] for c in result.get("contacts", []))
+    job = bool(result.get("company") and (result.get("job") or {}).get("title"))
+    return contacts or job
+
+
+async def save_edits(db: AsyncSession, extraction_id: int, viewer: User, edit: ResultEdit) -> dict:
+    """The uploader fixes the result while it's ready to check; an admin may also fix it while reviewing."""
+    job = await locked(db, extraction_id, viewer)
+    must_be(job, ("done", "submitted") if is_admin(viewer) else ("done",), "changed")
+    job.result = clean_edits(edit)
+    await db.commit()
+    return await get_extraction(db, extraction_id, viewer)
+
+
+async def submit(db: AsyncSession, extraction_id: int, viewer: User) -> dict:
+    """Send it to an admin. Only the uploader, only once, and only if approving would save something."""
+    job = await locked(db, extraction_id, viewer)
+    if job.user_id != viewer.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the uploader can send it for review.")
+    must_be(job, ("done",), "sent for review")
+    if not can_save(job.result):
+        raise bad_request("Nothing to save yet: add an HR with a name and an email, or a job with a company and a title.")
+    job.status, job.submitted_at = "submitted", datetime.now(timezone.utc)
+    await db.commit()
+    return await get_extraction(db, extraction_id, viewer)
+
+
+async def discard(db: AsyncSession, extraction_id: int, viewer: User) -> dict:
+    """The uploader throws it away (wrong post, nothing useful). It can then be uploaded again."""
+    job = await locked(db, extraction_id, viewer)
+    if job.user_id != viewer.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the uploader can discard it.")
+    must_be(job, ("done",), "discarded")
+    job.status = "discarded"
+    await db.commit()
+    return await get_extraction(db, extraction_id, viewer)
+
+
+# ---------------------------------------------------------------- reviewing (admins)
+def savable_contacts(result: dict) -> list[dict]:
+    return [c for c in result["contacts"] if c["name"] and c["email"]]
+
+
+def job_to_save(result: dict) -> Optional[dict]:
+    job = result.get("job")
+    return job if result.get("company") and job and job.get("title") else None
+
+
+async def existing_company(db: AsyncSession, name: Optional[str]) -> Optional[int]:
+    """The id of the company saved under this name ("TCS Pvt Ltd" finds "TCS"), without saving it."""
+    name = clean_company_name(name)
+    key = company_key(name) if name else ""
+    return await db.scalar(select(Company.id).where(Company.name_key == key)) if key else None
+
+
+async def similar_open_job(db: AsyncSession, company_id: Optional[int], title: str) -> Optional[int]:
+    """A pending or open job with the same title (any case) at the same company."""
+    if company_id is None:
+        return None
+    return await db.scalar(
+        select(Job.id).where(Job.company_id == company_id, func.lower(Job.title) == title.strip().lower(),
+                             Job.status.in_(("pending", "approved")),
+                             or_(Job.expires_at.is_(None), Job.expires_at > datetime.now(timezone.utc)))
+        .limit(1))
+
+
+async def preview(db: AsyncSession, extraction_id: int) -> dict:
+    """What approving would do: new or existing company, HRs that merge into saved ones, a similar open job."""
+    job = await db.get(ExtractionJob, extraction_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found.")
+    if job.result is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Upload #{job.id} has no result to review.")
+    result = job.result
+    company_id = await existing_company(db, result.get("company"))
+    contacts = []
+    for c in result["contacts"]:
+        will_save = bool(c["name"] and c["email"])
+        found = await find_existing_contact_by_email_or_phone(db, [c["email"]], [c["phone"]] if c["phone"] else []) \
+            if will_save else None
+        contacts.append({"name": c["name"], "email": c["email"], "phone": c["phone"], "will_save": will_save,
+                         "merges_into": found.id if found else None,
+                         "merges_into_name": found.name if found else None,
+                         "merges_into_company": found.company if found else None})
+    found_job = None
+    if result.get("job"):
+        title = result["job"].get("title")
+        found_job = {"title": title, "will_save": job_to_save(result) is not None,
+                     "similar_job_id": await similar_open_job(db, company_id, title) if title else None}
+    return {"company": result.get("company"), "company_id": company_id, "contacts": contacts, "job": found_job}
+
+
+def with_skills(job: dict) -> Optional[str]:
+    """jobs has no skills column: they go at the end of the description."""
+    parts = [job.get("description"), f"Skills: {', '.join(job['skills'])}" if job.get("skills") else None]
+    return "\n\n".join(p for p in parts if p) or None
+
+
+async def approve(db: AsyncSession, extraction_id: int, admin: User) -> dict:
+    """Save the HRs (name + email), the company and the job, linked to each other. All or nothing:
+    one commit at the end. A second approve waits for the lock, then sees "approved" (409)."""
+    upload = await locked(db, extraction_id, admin)
+    # An admin's own upload needn't be sent to themselves first
+    must_be(upload, ("submitted", "done") if upload.user_id == admin.id else ("submitted",), "approved")
+    if not can_save(upload.result):
+        raise bad_request("Nothing to save: add an HR with a name and an email, or a job with a company and a title.")
+    result = upload.result
+
+    contact_ids, new = set(), 0
+    for c in savable_contacts(result):
+        payload = SimpleNamespace(name=c["name"], email=c["email"], phone=c["phone"], title=c["job_title"],
+                                  company_name=result.get("company"))
+        hr, is_new = await add_fresh_hr_contact(db, payload, commit=False)
+        contact_ids.add(hr.id)
+        new += is_new
+
+    job_id = None
+    found = job_to_save(result)
+    if found:
+        job = Job(company_id=await job_service.company_for(db, result["company"]), title=found["title"],
+                  location=found.get("location"), experience=found.get("experience"),
+                  description=with_skills(found), submitted_by=upload.user_id)
+        job_service.approve(job, admin)
+        db.add(job)
+        await db.flush()                        # gives job.id
+        db.add_all(JobContact(job_id=job.id, contact_id=contact_id) for contact_id in contact_ids)
+        job_id = job.id
+
+    upload.status, upload.job_id = "approved", job_id
+    upload.reviewed_by, upload.reviewed_at = admin.id, datetime.now(timezone.utc)
+    await db.commit()
+    return {"upload": await get_extraction(db, extraction_id, admin), "new_contacts": new,
+            "merged_contacts": len(savable_contacts(result)) - new, "job_id": job_id}
+
+
+async def reject(db: AsyncSession, extraction_id: int, reason: str, admin: User) -> dict:
+    """Final: nothing is saved, and the uploader sees the reason."""
+    upload = await locked(db, extraction_id, admin)
+    must_be(upload, ("submitted",), "rejected")
+    upload.status, upload.reject_reason = "rejected", reason
+    upload.reviewed_by, upload.reviewed_at = admin.id, datetime.now(timezone.utc)
+    await db.commit()
+    return await get_extraction(db, extraction_id, admin)
 
 
 # ---------------------------------------------------------------- is the AI on?
