@@ -2,12 +2,16 @@
 AI uploads (app/api/extractions.py).
 
 ExtractionResponse: one upload as the API returns it, to its uploader or an admin
+ExtractionDetail:   the same, plus what the AI found and links to the files (one upload's page)
+ResultEdit:         the uploader's fixes to what the AI found, before sending it to an admin
+ReviewPreview:      for the admin: what approving would save, and what is already saved
+ApprovalResult:     what approving saved
 AiStatus:           is the laptop worker on right now?
 """
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.models import EXTRACTION_STATUSES
 
@@ -26,6 +30,70 @@ class ExtractionResponse(BaseModel):
     reject_reason: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None
+
+
+class FileLink(BaseModel):
+    name: str
+    url: str                            # works for 10 minutes
+
+
+class ExtractionDetail(ExtractionResponse):
+    result: Optional[dict] = None       # company, contacts and job, with the uploader's fixes
+    warnings: list[str] = []            # what the server fixed in the AI's answer
+    files: list[FileLink] = []
+    submitted_at: Optional[datetime] = None
+
+
+# The same sizes as the tables the answer is saved to on approval (hr_contacts, companies, jobs)
+class ContactEdit(BaseModel):
+    name: Optional[str] = Field(None, max_length=100)
+    job_title: Optional[str] = Field(None, max_length=150)
+    email: Optional[str] = Field(None, max_length=254)
+    phone: Optional[str] = Field(None, max_length=20)
+
+
+class JobEdit(BaseModel):
+    title: Optional[str] = Field(None, max_length=200)
+    location: Optional[str] = Field(None, max_length=100)
+    experience: Optional[str] = Field(None, max_length=50)
+    skills: list[str] = Field([], max_length=30)
+    description: Optional[str] = Field(None, max_length=10_000)
+
+
+class ResultEdit(BaseModel):
+    company: Optional[str] = Field(None, max_length=150)
+    contacts: list[ContactEdit] = Field([], max_length=20)
+    job: Optional[JobEdit] = None
+
+
+class ContactPreview(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    will_save: bool                     # only an HR with a name and an email is saved
+    merges_into: Optional[int] = None   # an HR already saved with this email or phone
+    merges_into_name: Optional[str] = None      # who that is, so the admin can spot a wrong match
+    merges_into_company: Optional[str] = None
+
+
+class JobPreview(BaseModel):
+    title: Optional[str] = None
+    will_save: bool                     # needs a company and a title
+    similar_job_id: Optional[int] = None    # the same title at the same company, still open
+
+
+class ReviewPreview(BaseModel):
+    company: Optional[str] = None
+    company_id: Optional[int] = None    # None: a new company (or no company)
+    contacts: list[ContactPreview] = []
+    job: Optional[JobPreview] = None
+
+
+class ApprovalResult(BaseModel):
+    upload: ExtractionDetail
+    new_contacts: int
+    merged_contacts: int
+    job_id: Optional[int] = None
 
 
 class AiStatus(BaseModel):

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { getErrorMessage } from '../api/client'
 import { extractionsApi } from '../api/extractions'
 import { useAuth } from '../auth/context'
@@ -34,7 +35,8 @@ function problemWith(files) {
 export default function UploadsPage() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
-  const uploads = useApi(extractionsApi.list)
+  const [filter, setFilter] = useState('')        // '' = all; 'submitted' = waiting for an admin
+  const uploads = useApi(() => extractionsApi.list(filter))
   const ai = useApi(extractionsApi.aiStatus)
   const [tab, setTab] = useState('files')
   const [files, setFiles] = useState([])
@@ -43,9 +45,10 @@ export default function UploadsPage() {
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
 
-  // While an upload waits for the AI (or the last check failed), ask again every 10 s,
-  // quietly, and not while the tab is hidden. Nothing waiting: no more requests.
-  const waiting = Boolean(uploads.error) || (uploads.data ?? []).some((u) => WAITING.includes(u.status))
+  // While an upload waits for the AI, the AI is offline, or the last check failed, ask again
+  // every 10 s, quietly, and not while the tab is hidden. Otherwise: no more requests.
+  const waiting = Boolean(uploads.error) || ai.data?.online === false
+    || (uploads.data ?? []).some((u) => WAITING.includes(u.status))
   useEffect(() => {
     if (!waiting) return
     const timer = setInterval(() => {
@@ -57,6 +60,11 @@ export default function UploadsPage() {
     // uploads and ai are new objects each render; only `waiting` decides
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting])
+
+  function changeFilter(next) {
+    setFilter(next)
+    uploads.reload()              // runs after this render, with the new filter
+  }
 
   function changeTab(next) {
     setTab(next)
@@ -187,7 +195,26 @@ export default function UploadsPage() {
         </Button>
       </div>
 
-      <h3 className="mt-2 font-display text-lg font-bold text-brand-ink">{isAdmin ? 'All uploads' : 'My uploads'}</h3>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-display text-lg font-bold text-brand-ink">{isAdmin ? 'All uploads' : 'My uploads'}</h3>
+        {isAdmin && (
+          <div className="flex gap-1 rounded-lg border border-line bg-surface p-1" role="group" aria-label="Show">
+            {[{ id: '', label: 'All' }, { id: 'submitted', label: 'Waiting for an admin' }].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={filter === f.id}
+                onClick={() => changeFilter(f.id)}
+                className={`rounded-md px-3 py-1.5 text-[13px] font-semibold ${
+                  filter === f.id ? 'bg-primary text-white' : 'text-muted hover:text-fg'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {uploads.error ? (
         <div className="flex flex-col items-start gap-3">
           <Alert>Couldn’t load the uploads. {uploads.error}</Alert>
@@ -199,16 +226,19 @@ export default function UploadsPage() {
         <div className="h-24 animate-pulse rounded-xl border border-line bg-surface" aria-hidden="true" />
       ) : uploads.data.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line bg-surface px-5 py-8 text-center text-[13.5px] text-muted">
-          Nothing uploaded yet.
+          {filter ? 'Nothing is waiting for an admin.' : 'Nothing uploaded yet.'}
         </p>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {uploads.data.map((upload) => {
             const shown = uploadStatus(upload.status)
             return (
-              <li key={upload.id} className="flex flex-col gap-1 px-4 py-3 sm:px-5">
+              <li key={upload.id} className="relative flex flex-col gap-1 px-4 py-3 hover:bg-surface-2 sm:px-5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">#{upload.id}</span>
+                  {/* the link covers the whole row (after:inset-0), so a tap anywhere opens the upload */}
+                  <Link to={`/uploads/${upload.id}`} className="font-semibold text-link after:absolute after:inset-0 hover:underline">
+                    #{upload.id}
+                  </Link>
                   <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${shown.tone}`}>{shown.label}</span>
                   <span className="text-[12.5px] text-muted">
                     {formatDateTime(upload.created_at)}

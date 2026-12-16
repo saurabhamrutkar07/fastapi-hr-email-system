@@ -4,6 +4,7 @@ import AppLayout from './layouts/AppLayouts'
 import AuthLayout from './layouts/AuthLayout'
 import JobsPage from './pages/JobsPage'
 import UploadsPage from './pages/UploadsPage'
+import UploadDetailPage from './pages/UploadDetailPage'
 import ComingSoon from './pages/ComingSoon'
 import LoginPage from './pages/auth/LoginPage'
 import SignupPage from './pages/auth/SignupPage'
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="contacts" element={<ContactsPage />} />
           <Route path="jobs" element={<JobsPage />} />
           <Route path="uploads" element={<UploadsPage />} />
+          <Route path="uploads/:id" element={<UploadDetailPage />} />
           <Route path="send" element={<SendPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="templates" element={<TemplatesPage />} />
