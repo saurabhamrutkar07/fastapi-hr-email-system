@@ -1,5 +1,6 @@
 """
-The laptop worker: reads AI uploads with the local model and sends back what it found.
+The laptop worker: reads AI uploads with the local model and sends back what it found,
+and in spare time turns job descriptions into vectors (Step 19).
 
     $env:WORKER_TOKEN = "wk_..."        (from: python -m app.cli.worker_tokens make saurabh-laptop)
     python scripts/worker.py            (the local backend)
@@ -8,6 +9,8 @@ The laptop worker: reads AI uploads with the local model and sends back what it 
 It asks for work every 10 seconds; the server never connects to the laptop.
 While the AI reads, a second thread renews the job's lease every minute.
 Ctrl+C stops it; an upload it was reading goes back to the queue within 5 minutes.
+With no upload waiting, it asks which jobs need a vector and makes up to 20 at a time;
+uploads always come first.
 """
 import argparse
 import os
@@ -21,6 +24,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so "app" can be imported
 from app.ai.api_client import LIVE_URL, LOCAL_URL, APIError, WorkerAPI
+from app.ai.embeddings import MODEL_TAG, embed
 from app.ai.extractor import extract
 from app.ai.inputs import from_files, from_text
 from app.core.config import OLLAMA_URL
@@ -76,6 +80,17 @@ def work_on(api: WorkerAPI, job: dict) -> None:
     print(f"  upload #{job['id']} done in {payload['seconds']} s")
 
 
+def embed_jobs(api: WorkerAPI) -> int:
+    """Spare time: vectors for jobs that need one. Returns how many the server saved."""
+    todo = api.embeddings_todo()
+    if not todo:
+        return 0 
+    vectors = embed([job["text"] for job in todo])
+    items = [{"job_id": job["job_id"], "text": job["text"], "model": MODEL_TAG, "embedding": vector}
+             for job, vector in zip(todo, vectors)]
+    return api.save_embeddings(items)["saved"]
+
+
 def main(argv: list[str], sleep=time.sleep, rounds=None) -> None:
     """rounds: stop after that many loops (for tests); None = run until Ctrl+C."""
     parser = argparse.ArgumentParser(description="Read AI uploads with the local model")
@@ -105,8 +120,17 @@ def main(argv: list[str], sleep=time.sleep, rounds=None) -> None:
                 continue
             wait = IDLE_SECONDS
             if job is None:
-                sleep(IDLE_SECONDS)
+                try:
+                    saved = embed_jobs(api)
+                except (APIError, httpx.HTTPError, ValueError) as error:
+                    print(f"Couldn't make job vectors: {error}")
+                    saved = 0 
+                if saved:
+                    print(f"Saved {saved} job vector(s).")
+                else:
+                    sleep(IDLE_SECONDS)
                 continue
+
             what = f"{len(job['files'])} file(s)" if job["files"] else "text"
             print(f"Reading upload #{job['id']} ({what})...")
             try:

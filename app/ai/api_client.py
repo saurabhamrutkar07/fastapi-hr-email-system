@@ -80,6 +80,14 @@ class WorkerAPI(ColdReachAPI):
     def fail(self, job_id: int, error: str) -> dict:
         return self.request("POST", f"/worker/jobs/{job_id}/fail", json={"error": error[:500]})
 
+    def embeddings_todo(self) -> list[dict]:
+        """Jobs that need a JD vector (up to 20): [{job_id, text}, ...]."""
+        return self.request("GET", "/worker/embeddings/todo")
+
+    def save_embeddings(self, items:list[dict]) -> dict:
+        """The vectors made for them; the reply says how many the server saved."""
+        return self.request("POST", "/worker/embeddings", json={"items": items})
+
     def download(self, url: str) -> bytes:
         """A file from its private S3 link (straight from S3, not through our server)."""
         try:
