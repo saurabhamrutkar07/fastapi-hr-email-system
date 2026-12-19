@@ -6,6 +6,8 @@ jobs_to_embed:    jobs with no vector, or one made by an older model/prefix,
                   as {job_id, text}
 save_embeddings:  saves a vector only if it was made with MODEL_TAG and the
                   job's text hasn't changed since the worker read it
+similar_jobs:     the 5 jobs at the same company with the closest JD (cosine, the
+                  HNSW index), with a score; the admin decides, nothing is merged
 """
 
 from sqlalchemy import or_, select
@@ -13,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import MODEL_TAG, job_text
 from app.models.models import Job
+from app.services.job_service import now, shown_status
 
 
 async def jobs_to_embed(db: AsyncSession, limit: int =20) -> list[dict]:
@@ -50,4 +53,28 @@ async def save_embeddings(db: AsyncSession,items: list[dict]) -> int:
     await db.commit()
     return saved                            
 
+
+async def similar_jobs(db: AsyncSession, job_id: int, limit: int = 5) -> list[dict]:
+    """
+    The `limit` jobs at the same company whose JD is closest to this one's, closest first
+    (rejected jobs never). Empty when this job has no vector yet; the caller then falls
+    back to the exact-title check.
+    """
+    job = await db.get(Job, job_id)
+    if job is None or job.embedding is None:
+        return []
+    distance = Job.embedding.cosine_distance(job.embedding)        # the <=> operator
+    rows = (await db.execute(
+        select(Job, distance.label("distance"))
+        .where(Job.company_id == job.company_id,                     # a duplicate is the same opening at the same company
+               Job.id != job.id,                                     # not itself
+               Job.status != "rejected",
+               Job.embedding.is_not(None))
+        .order_by(distance)                                          # closest first
+        .limit(limit)
+    )).all()
+    at = now()
+    return [{"job_id": other.id, "title": other.title, "location": other.location,
+             "experience": other.experience, "status": shown_status(other, at),
+             "similarity": round(1 - d, 3)} for other, d in rows]
 

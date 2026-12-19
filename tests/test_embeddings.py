@@ -1,10 +1,11 @@
 """
 JD vectors for the laptop worker (Step 19): which jobs need one, and when a
-vector the worker sends back is saved.
+vector the worker sends back is saved, and which saved jobs count as similar.
 """
 from app.ai.embeddings import DIMENSIONS, MODEL_TAG, job_text
 from app.database.database import AsyncSessionLocal
 from app.models.models import Job
+from app.services.embedding_service import similar_jobs
 from tests.helpers import headers_for
 from tests.test_jobs import JOB, add_job
 from tests.test_worker import as_worker, make_worker
@@ -72,3 +73,37 @@ async def test_editing_the_title_or_jd_clears_the_vector_but_other_edits_keep_it
     assert (await saved(job["id"]))[1] == MODEL_TAG          # location isn't in the embedded text
     await client.put(url, headers=headers_for(admin), json={**JOB, "location": "Pune", "title": "Senior Python Developer"})
     assert await saved(job["id"]) == (None, None)            # the next todo round makes a new one
+
+
+def vector(*start):
+    """A 768-number vector that starts with the given numbers, the rest zeros."""
+    return list(start) + [0.0] * (DIMENSIONS - len(start))
+
+
+async def set_vector(job_id, numbers):
+    async with AsyncSessionLocal() as session:
+        job = await session.get(Job, job_id)
+        job.embedding, job.embedding_model = numbers, MODEL_TAG
+        await session.commit()
+
+
+async def test_similar_jobs_are_at_the_same_company_closest_first(client, user, admin):
+    base = await add_job(client, admin)
+    near = await add_job(client, admin, title="Python Backend Developer")
+    far = await add_job(client, admin, title="Office Manager")
+    rejected = await add_job(client, user, title="Python Developer (again)")
+    await client.post(f"/jobs/{rejected['id']}/reject", headers=headers_for(admin), json={"reason": "Duplicate post"})
+    elsewhere = await add_job(client, admin, company_name="Infosys")
+    for job, numbers in [(base, vector(1)), (near, vector(0.9, 0.1)), (far, vector(0, 1)),
+                         (rejected, vector(1)), (elsewhere, vector(1))]:
+        await set_vector(job["id"], numbers)
+
+    async with AsyncSessionLocal() as session:
+        found = await similar_jobs(session, base["id"])
+    assert [(f["job_id"], f["similarity"]) for f in found] == [(near["id"], 0.994), (far["id"], 0.0)]
+
+
+async def test_a_job_without_a_vector_has_no_similar_jobs_yet(client, admin):
+    job = await add_job(client, admin)
+    async with AsyncSessionLocal() as session:
+        assert await similar_jobs(session, job["id"]) == []
