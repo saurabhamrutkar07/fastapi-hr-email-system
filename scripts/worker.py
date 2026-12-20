@@ -91,6 +91,17 @@ def embed_jobs(api: WorkerAPI) -> int:
     return api.save_embeddings(items)["saved"]
 
 
+def embed_chunks(api: WorkerAPI) -> int:
+    """Spare time: vectors for resume and JD chunks (RAG, Step 20). Returns how many were saved."""
+    todo = api.chunks_todo()
+    if not todo:
+        return 0
+    vectors = embed([chunk["text"] for chunk in todo])
+    items = [{"chunk_id": chunk["chunk_id"], "model": MODEL_TAG, "embedding": vector}
+             for chunk, vector in zip(todo, vectors)]
+    return api.save_chunks(items)["saved"]
+
+
 def main(argv: list[str], sleep=time.sleep, rounds=None) -> None:
     """rounds: stop after that many loops (for tests); None = run until Ctrl+C."""
     parser = argparse.ArgumentParser(description="Read AI uploads with the local model")
@@ -121,12 +132,12 @@ def main(argv: list[str], sleep=time.sleep, rounds=None) -> None:
             wait = IDLE_SECONDS
             if job is None:
                 try:
-                    saved = embed_jobs(api)
+                    saved = embed_jobs(api) + embed_chunks(api)
                 except (APIError, httpx.HTTPError, ValueError) as error:
-                    print(f"Couldn't make job vectors: {error}")
+                    print(f"Couldn't make vectors: {error}")         # jobs or chunks: the same Ollama and server
                     saved = 0 
                 if saved:
-                    print(f"Saved {saved} job vector(s).")
+                    print(f"Saved {saved} vector(s).")               # job vectors + resume/JD chunk vectors
                 else:
                     sleep(IDLE_SECONDS)
                 continue

@@ -60,3 +60,18 @@ class JobEmbedding(BaseModel):
 
 class EmbeddingBatch(BaseModel):    
     items: list[JobEmbedding] = Field(...,max_length=20)            # the todo list never gives more than 20
+
+
+class ChunkTodo(BaseModel):
+    chunk_id: int
+    text: str
+
+
+class ChunkEmbedding(BaseModel):
+    chunk_id: int
+    model: str = Field(..., max_length=100)
+    embedding: list[float] = Field(..., min_length=DIMENSIONS, max_length=DIMENSIONS)
+
+
+class ChunkBatch(BaseModel):
+    items: list[ChunkEmbedding] = Field(..., max_length=20)     # the todo list never gives more than 20

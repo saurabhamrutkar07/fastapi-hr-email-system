@@ -88,6 +88,14 @@ class WorkerAPI(ColdReachAPI):
         """The vectors made for them; the reply says how many the server saved."""
         return self.request("POST", "/worker/embeddings", json={"items": items})
 
+    def chunks_todo(self) -> list[dict]:
+        """Resume and JD chunks that need a vector (up to 20): [{chunk_id, text}, ...]."""
+        return self.request("GET", "/worker/chunks/todo")
+
+    def save_chunks(self, items: list[dict]) -> dict:
+        """The vectors made for them; the reply says how many the server saved."""
+        return self.request("POST", "/worker/chunks", json={"items": items})
+    
     def download(self, url: str) -> bytes:
         """A file from its private S3 link (straight from S3, not through our server)."""
         try:

@@ -37,6 +37,7 @@ from app.database.repositories import add_fresh_hr_contact, find_existing_contac
 from app.models.models import Company, ExtractionJob, Job, JobContact, User, WorkerToken
 from app.schemas.extractions import ResultEdit
 from app.services import job_service
+from app.services.chunk_service import replace_chunks
 
 MAX_FILE_BYTES = 5 * 1024 * 1024        # 5 MB, the same as a resume
 MIN_TEXT = 20                           # shorter than this can't hold a job or an HR
@@ -379,6 +380,7 @@ async def approve(db: AsyncSession, extraction_id: int, admin: User) -> dict:
         job_service.approve(job, admin)
         db.add(job)
         await db.flush()                        # gives job.id
+        await replace_chunks(db, job.description, job_id=job.id)
         db.add_all(JobContact(job_id=job.id, contact_id=contact_id) for contact_id in contact_ids)
         job_id = job.id
 

@@ -784,3 +784,35 @@ class OAuthLoginCode(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class TextChunk(Base):
+    """
+    A piece of a resume or of a job description, for RAG (Step 20).
+
+    Exactly one of resume_id / job_id is set. The server cuts the text into
+    chunks (by headings, else ~600 characters with overlap); the laptop worker
+    fills `embedding`, like jobs.embedding in Step 19. A new resume or an
+    edited JD replaces its chunks, so a chunk never outlives its text.
+    """
+    __tablename__ = "text_chunks"
+    __table_args__ = (
+        # exactly one owner: a resume OR a job
+        CheckConstraint("(resume_id IS NULL) <> (job_id IS NULL)", name="ck_text_chunks_one_owner"),
+        # no two chunks in the same place of the same text 
+        UniqueConstraint("resume_id", "position", name="uq_text_chunks_resume_position"),
+        UniqueConstraint("job_id", "position", name="uq_text_chunks_job_position"),
+        # nearest chunks by cosine distance (the <=> operator)
+        Index("ix_text_chunks_embedding_hnsw", "embedding", postgresql_using="hnsw", 
+              postgresql_ops={"embedding":"vector_cosine_ops"})
+    )
+    id = Column(Integer, primary_key=True)
+    resume_id = Column(Integer, ForeignKey("user_resumes.id",ondelete="CASCADE"), nullable=True, index=True)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True, index=True)
+    position = Column(Integer, nullable=False)                      # 0, 1, 2... in reading order
+    heading = Column(String(100), nullable=True)                    # "Projects", "Requirements"; NULL for size-cut chunks
+    text = Column(Text, nullable=False)
+    embedding = Column(Vector(768), nullable=True)                         # 768 numbers, filled by the worker
+    embedding_model = Column(String(100), nullable=True)            # e.g. "nomic-embed-text/search_document"
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)    
+    

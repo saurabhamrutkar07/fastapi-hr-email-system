@@ -8,6 +8,8 @@ a user's login doesn't.
 - POST /worker/jobs/{id}/fail      couldn't read it (tried again, up to 3 times)
 - GET  /worker/embeddings/todo     jobs that need a JD vector (up to 20)
 - POST /worker/embeddings          the vectors the worker made (saved only if the job didn't change)
+- GET  /worker/chunks/todo         resume and JD chunks that need a vector (up to 20)
+- POST /worker/chunks              their vectors (saved if the chunk still exists)
 
 The rules themselves live in app/services/worker_service.py and
 app/services/embedding_service.py. When an upload is
@@ -19,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.worker_auth import get_current_worker
 from app.database.database import get_db
 from app.models.models import WorkerToken
-from app.schemas.worker import EmbeddingBatch, EmbeddingTodo, LeaseResponse, WorkerFailure, WorkerJob, WorkerResult
+from app.schemas.worker import ChunkBatch, ChunkTodo, EmbeddingBatch, EmbeddingTodo, LeaseResponse, WorkerFailure, WorkerJob, WorkerResult
 from app.services import embedding_service, upload_notices, worker_service
 
 router = APIRouter(dependencies=[Depends(get_current_worker)])
@@ -64,4 +66,15 @@ async def embeddings_todo(db: AsyncSession = Depends(get_db)):
 async def save_embeddings(payload: EmbeddingBatch, db: AsyncSession = Depends(get_db)):
     saved = await embedding_service.save_embeddings(db, [item.model_dump() for item in payload.items])
     return {"saved": saved}
-    
+
+
+@router.get("/chunks/todo", response_model=list[ChunkTodo])
+async def chunks_todo(db: AsyncSession = Depends(get_db)):
+    return await embedding_service.chunks_to_embed(db)
+
+
+@router.post("/chunks")
+async def save_chunks(payload: ChunkBatch, db: AsyncSession = Depends(get_db)):
+    saved = await embedding_service.save_chunk_embeddings(db, [item.model_dump() for item in payload.items])
+    return {"saved": saved}
+
