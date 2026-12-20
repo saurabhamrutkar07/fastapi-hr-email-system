@@ -83,3 +83,13 @@ class JobResponse(BaseModel):
     emailed_count: int = 0        # of those, how many I have emailed for this job
     my_status: Optional[ApplicationStatus] = None
     trackers: Optional[list[Tracker]] = None
+
+
+class SimilarJob(BaseModel):
+    """A saved job at the same company with a close JD (pgvector), for an admin reviewing a job."""
+    job_id: int
+    title: str
+    location: Optional[str] = None
+    experience: Optional[str] = None
+    status: str                 # pending, approved or closed (rejected never)
+    similarity: float           # cosine, 0-1

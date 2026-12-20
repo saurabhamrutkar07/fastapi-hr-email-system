@@ -9,6 +9,7 @@ Job openings API (app/api/jobs.py). Every route needs a signed-in user.
 - POST   /jobs/{id}/approve     admins only
 - POST   /jobs/{id}/reject      admins only, with a reason
 - POST   /jobs/{id}/close       admins only
+- GET    /jobs/{id}/similar     admins only: jobs like this one (same company, closest JD)
 - PUT    /jobs/{id}/my-status   my application status for this job (saved ... offer)
 - DELETE /jobs/{id}/my-status   stop tracking it
 
@@ -22,8 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import User
-from app.schemas.jobs import JobRequest, JobResponse, MyStatusRequest, RejectRequest
-from app.services import job_service
+from app.schemas.jobs import JobRequest, JobResponse, MyStatusRequest, RejectRequest, SimilarJob
+from app.services import embedding_service, job_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -88,3 +89,9 @@ async def reject_job(job_id: int, payload: RejectRequest, admin: User = Depends(
 @router.post("/{job_id}/close", response_model=JobResponse)
 async def close_job(job_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return await job_service.close_job(db, job_id, admin)
+
+
+@router.get("/{job_id}/similar", response_model=list[SimilarJob])
+async def similar_jobs(job_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    """Jobs at the same company with the closest JD; empty until the laptop worker has made this job's vector."""
+    return await embedding_service.similar_jobs(db, job_id)

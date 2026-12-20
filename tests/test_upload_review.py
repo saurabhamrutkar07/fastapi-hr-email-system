@@ -319,10 +319,18 @@ async def submitted(client, user, body=None):
     return job_id
 
 
+async def test_preview_suggests_a_saved_company_with_a_similar_spelling(client, user, admin):
+    r = await client.post("/jobs", headers=headers_for(admin), json={"company_name": "Zoho", "title": "QA Engineer"})
+    assert r.status_code == 201                                     # saves the company "Zoho"
+    p = await preview_of(client, admin, await submitted(client, user, edit(company="Zohoo")))
+    assert p["company_id"] is None                                  # not the same name, so a new company
+    assert [(s["name"], s["similarity"]) for s in p["did_you_mean"]] == [("Zoho", 0.571)]
+
+
 async def test_preview_of_all_new(client, user, admin):
     job_id = await submitted(client, user)
     assert await preview_of(client, admin, job_id) == {
-        "company": "Zoho", "company_id": None,
+        "company": "Zoho", "company_id": None, "did_you_mean": [],
         "contacts": [{"name": "Priya Sharma", "email": "priya@zoho.com", "phone": "9876543210",
                       "will_save": True, "merges_into": None, "merges_into_name": None,
                       "merges_into_company": None}],

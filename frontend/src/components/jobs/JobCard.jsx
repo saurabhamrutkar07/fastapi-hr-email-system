@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { getErrorMessage } from '../../api/client'
 import { ButtonLink } from '../Button'
 import Icon from '../Icon'
+import SimilarJobs from './SimilarJobs'
 import { APPLICATION_STATUSES, statusInfo } from './applicationStatus'
 const DAY = 24 * 60 * 60 * 1000
 
@@ -134,8 +135,9 @@ function Trackers({ trackers }) {
 }
 // One job. `actions` are the buttons on the right (edit, approve...), given by the page.
 // `canAddHr`: show the "Add an HR" link when the company has none (admins only).
+// `showSimilar`: list saved jobs like this one (an admin reviewing a pending job)
 // `onStatusChange`: saves my application status (see StatusPicker)
-export default function JobCard({ job, actions, canAddHr, onStatusChange }) {
+export default function JobCard({ job, actions, canAddHr, showSimilar, onStatusChange }) {
     const [showJd, setShowJd] = useState(false)
     const status = statusLabel(job)
     const details = [job.company, job.location, job.experience, `added ${ago(job.created_at)}`].filter(Boolean).join(' · ')
@@ -162,6 +164,7 @@ export default function JobCard({ job, actions, canAddHr, onStatusChange }) {
                         <strong>Reason:</strong> {job.reject_reason}
                     </p>
                 )}
+                {showSimilar && <SimilarJobs jobId={job.id} />}
 
                 {/* The JD: two lines until opened. React shows it as plain text, never as HTML */}
                 {job.description && (

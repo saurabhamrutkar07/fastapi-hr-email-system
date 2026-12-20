@@ -54,6 +54,9 @@ export default function ReviewPanel({ upload, changed, onDone }) {
           <li className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">Company:</span> {p.company ?? 'none'}
             {p.company && (p.company_id ? <Tag tone="merge">Already saved</Tag> : <Tag tone="new">New company</Tag>)}
+            {p.did_you_mean.map((s) => (
+              <Tag key={s.id} tone="warn">Did you mean {s.name}? ({Math.round(s.similarity * 100)}% alike)</Tag>
+            ))}
           </li>
           {p.contacts.map((c, index) => (
             <li key={index} className="flex flex-wrap items-center gap-2">

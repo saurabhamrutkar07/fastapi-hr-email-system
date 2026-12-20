@@ -290,6 +290,22 @@ async def existing_company(db: AsyncSession, name: Optional[str]) -> Optional[in
     return await db.scalar(select(Company.id).where(Company.name_key == key)) if key else None
 
 
+async def similar_companies(db: AsyncSession, name: Optional[str], limit: int = 3) -> list[dict]:
+    """Saved companies whose name looks like this one (pg_trgm, typos like "Acenture"); closest first."""
+    name = clean_company_name(name)
+    key = company_key(name) if name else ""
+    if not key:
+        return []
+    score = func.similarity(Company.name_key, key)
+    rows = (await db.execute(
+        select(Company.id, Company.name, score.label("score"))
+        .where(Company.name_key.op("%")(key), Company.name_key != key)   # % = similarity above 0.3
+        .order_by(score.desc())
+        .limit(limit)
+    )).all()
+    return [{"id": r.id, "name": r.name, "similarity": round(r.score, 3)} for r in rows]
+
+
 async def similar_open_job(db: AsyncSession, company_id: Optional[int], title: str) -> Optional[int]:
     """A pending or open job with the same title (any case) at the same company."""
     if company_id is None:
@@ -302,7 +318,8 @@ async def similar_open_job(db: AsyncSession, company_id: Optional[int], title: s
 
 
 async def preview(db: AsyncSession, extraction_id: int) -> dict:
-    """What approving would do: new or existing company, HRs that merge into saved ones, a similar open job."""
+    """What approving would do: new or existing company (and saved ones with a similar spelling),
+    HRs that merge into saved ones, a similar open job."""
     job = await db.get(ExtractionJob, extraction_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found.")
@@ -310,6 +327,7 @@ async def preview(db: AsyncSession, extraction_id: int) -> dict:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Upload #{job.id} has no result to review.")
     result = job.result
     company_id = await existing_company(db, result.get("company"))
+    did_you_mean = await similar_companies(db, result.get("company")) if company_id is None else []
     contacts = []
     for c in result["contacts"]:
         will_save = bool(c["name"] and c["email"])
@@ -324,7 +342,8 @@ async def preview(db: AsyncSession, extraction_id: int) -> dict:
         title = result["job"].get("title")
         found_job = {"title": title, "will_save": job_to_save(result) is not None,
                      "similar_job_id": await similar_open_job(db, company_id, title) if title else None}
-    return {"company": result.get("company"), "company_id": company_id, "contacts": contacts, "job": found_job}
+    return {"company": result.get("company"), "company_id": company_id, "did_you_mean": did_you_mean,
+            "contacts": contacts, "job": found_job}
 
 
 def with_skills(job: dict) -> Optional[str]:

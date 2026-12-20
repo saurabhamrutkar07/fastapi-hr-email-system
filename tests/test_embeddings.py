@@ -107,3 +107,22 @@ async def test_a_job_without_a_vector_has_no_similar_jobs_yet(client, admin):
     job = await add_job(client, admin)
     async with AsyncSessionLocal() as session:
         assert await similar_jobs(session, job["id"]) == []
+
+
+async def test_the_similar_route_is_for_admins_only(client, user, admin):
+    # do jobs, same company (JOB = Zoho), dono ko ek vector do
+    base = await add_job(client, admin)
+    near = await add_job(client, admin, title="Python Backend Developer")
+    await set_vector(base["id"], vector(1))
+    await set_vector(near["id"], vector(0.9, 0.1))
+
+    url = f"/jobs/{base['id']}/similar"
+
+    # admin: 200, aur list mein `near` hai, score ke saath
+    r = await client.get(url, headers=headers_for(admin))
+    assert r.status_code == 200
+    assert [(s["job_id"], s["title"], s["similarity"]) for s in r.json()] == [(near["id"], "Python Backend Developer", 0.994)]
+
+    # user: login sahi hai, par admin nahi
+    r = await client.get(url, headers=headers_for(user))
+    assert r.status_code == 403

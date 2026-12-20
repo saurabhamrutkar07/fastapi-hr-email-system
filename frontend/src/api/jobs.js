@@ -22,6 +22,8 @@ export const jobsApi = {
     approve: (id) => api.post(`/jobs/${id}/approve`).then((res) => res.data),
     reject: (id, reason) => api.post(`/jobs/${id}/reject`, { reason }).then((res) => res.data),
     close: (id) => api.post(`/jobs/${id}/close`).then((res) => res.data),
+    // Saved jobs at the same company with a close JD (pgvector); [] until the laptop worker made this job's vector
+    similar: (id) => api.get(`/jobs/${id}/similar`).then((res) => res.data),
     
     // The application tracker: my status for a job (returns the updated job), or stop tracking it
     setMyStatus: (id, status) => api.put(`/jobs/${id}/my-status`, { status }).then((res) => res.data),
