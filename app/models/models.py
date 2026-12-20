@@ -34,10 +34,12 @@ from sqlalchemy import (
     Boolean,
     Float,
     ForeignKey,
+    Index,
     Text,
     UniqueConstraint,
     CheckConstraint,
 )
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -261,9 +263,16 @@ class Job(Base):
     status:      pending -> approved -> closed, or pending -> rejected
     expires_at:  approved_at + 30 days; after it the job counts as closed
                  (the list query checks the time, no nightly job needed)
+    embedding:   the JD as 768 numbers, made by the laptop worker (NULL until then);
+                 used to find similar jobs (pgvector)
     """
 
     __tablename__ = "jobs"
+    __table_args__ = (
+        # HNSW index for "jobs like this one": cosine distance, the <=> operator
+        Index("ix_jobs_embedding_hnsw", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
@@ -273,6 +282,11 @@ class Job(Base):
     experience = Column(String(50), nullable=True)      # e.g. "2-4 years"
     description = Column(Text, nullable=True)           # the JD
     source_url = Column(String(500), nullable=True)     # where the opening was seen
+    # AI: the JD as 768 numbers (nomic-embed-text), made later by the laptop worker.
+    # NULL until then. embedding_model says which model + prefix made it, so 
+    # vectors from different models are never compared
+    embedding = Column(Vector(768), nullable=True)
+    embedding_model = Column(String(100), nullable=True)
 
     status = Column(String(20), nullable=False, default="pending", server_default="pending", index=True)
 

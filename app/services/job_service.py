@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.repositories import get_or_create_company
 from app.models.models import Company, EmailTransaction, HRContactsV2, Job, JobApplication,User
+from app.ai.embeddings import job_text
 
 OPEN_FOR = timedelta(days=30)
 DAILY_LIMIT = 20
@@ -252,9 +253,12 @@ async def find_job_to_change(db: AsyncSession, job_id: int, viewer: User) -> Job
 
 async def update_job(db: AsyncSession, job_id: int, payload, viewer: User) -> dict:
     job = await find_job_to_change(db, job_id, viewer)
+    old_text = job_text(job.title, job.description)          # the text the current vector was made from
     job.company_id = await company_for(db, payload.company_name)
     job.title, job.location, job.experience = payload.title, payload.location, payload.experience
     job.description, job.source_url = payload.description, payload.source_url
+    if job_text(job.title, job.description) != old_text:
+        job.embedding, job.embedding_model = None, None      # the old vector describes the old JD; the worker makes a new one
     await db.commit()
     return await get_job(db, job.id, viewer)
 

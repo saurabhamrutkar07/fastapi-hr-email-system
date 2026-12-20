@@ -82,9 +82,16 @@ class JobPreview(BaseModel):
     similar_job_id: Optional[int] = None    # the same title at the same company, still open
 
 
+class CompanySuggestion(BaseModel):
+    id: int
+    name: str
+    similarity: float       # pg_trgm, 0-1
+
+
 class ReviewPreview(BaseModel):
     company: Optional[str] = None
     company_id: Optional[int] = None    # None: a new company (or no company)
+    did_you_mean: list[CompanySuggestion] = []     # for a new company: saved ones with a similar spelling
     contacts: list[ContactPreview] = []
     job: Optional[JobPreview] = None
 

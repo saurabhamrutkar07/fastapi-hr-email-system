@@ -302,8 +302,9 @@ def load_worker_script():
 class FakeServer:
     """Plays the server's side of WorkerAPI and records every call."""
 
-    def __init__(self, jobs=(), claim_errors=0):
+    def __init__(self, jobs=(), claim_errors=0, todo=()):
         self.jobs, self.claim_errors, self.calls = list(jobs), claim_errors, []
+        self.todo = list(todo)
 
     def __call__(self, url, token):
         self.url, self.token = url, token
@@ -324,6 +325,15 @@ class FakeServer:
 
     def fail(self, job_id, error):
         self.calls.append(("fail", job_id, error))
+
+    def embeddings_todo(self):
+        self.calls.append(("embeddings_todo",))
+        todo, self.todo = self.todo, []       # hand them out once, like a real server after saving
+        return todo
+
+    def save_embeddings(self, items):
+        self.calls.append(("save_embeddings", items))
+        return {"saved": len(items)}
 
     def download(self, url):
         self.calls.append(("download", url))
@@ -373,6 +383,26 @@ def test_it_works_for_the_local_backend_unless_told_live(worker):
 def test_with_nothing_to_do_it_waits_10_seconds(worker):
     server = FakeServer()
     assert worker(server, rounds=3) == [10, 10, 10] and len(server.called("claim")) == 3
+
+
+def test_with_no_upload_it_makes_vectors_for_jobs_that_need_one(worker, monkeypatch):
+    monkeypatch.setattr(script, "embed", lambda texts: [[0.5] * 768 for _ in texts])
+    server = FakeServer(todo=[{"job_id": 7, "text": "QA Engineer"}, {"job_id": 9, "text": "Python Developer"}])
+    pauses = worker(server, rounds=2)
+    (_, items), = server.called("save_embeddings")
+    assert [(i["job_id"], i["text"], i["model"]) for i in items] == [
+        (7, "QA Engineer", script.MODEL_TAG), (9, "Python Developer", script.MODEL_TAG)]
+    assert pauses == [10]   # no pause right after saving (more may be waiting); then nothing left
+
+
+def test_if_ollama_fails_while_making_vectors_it_waits_and_keeps_going(worker, monkeypatch, capsys):
+    def broken(texts):
+        raise script.httpx.ConnectError("Ollama went away")
+    monkeypatch.setattr(script, "embed", broken)
+    server = FakeServer(todo=[{"job_id": 7, "text": "QA Engineer"}])
+    assert worker(server, rounds=2) == [10, 10]
+    assert server.called("save_embeddings") == []
+    assert "Couldn't make job vectors" in capsys.readouterr().out
 
 
 def test_while_ollama_is_off_it_takes_no_job(worker, monkeypatch):

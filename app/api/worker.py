@@ -6,8 +6,11 @@ a user's login doesn't.
 - POST /worker/jobs/{id}/renew     still reading: keep the 5-minute lease going
 - POST /worker/jobs/{id}/result    what the AI found
 - POST /worker/jobs/{id}/fail      couldn't read it (tried again, up to 3 times)
+- GET  /worker/embeddings/todo     jobs that need a JD vector (up to 20)
+- POST /worker/embeddings          the vectors the worker made (saved only if the job didn't change)
 
-The rules themselves live in app/services/worker_service.py. When an upload is
+The rules themselves live in app/services/worker_service.py and
+app/services/embedding_service.py. When an upload is
 done or has failed for good, its uploader gets an email (app/services/upload_notices.py).
 """
 from fastapi import APIRouter, BackgroundTasks, Depends, Response, status
@@ -16,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.worker_auth import get_current_worker
 from app.database.database import get_db
 from app.models.models import WorkerToken
-from app.schemas.worker import LeaseResponse, WorkerFailure, WorkerJob, WorkerResult
-from app.services import upload_notices, worker_service
+from app.schemas.worker import EmbeddingBatch, EmbeddingTodo, LeaseResponse, WorkerFailure, WorkerJob, WorkerResult
+from app.services import embedding_service, upload_notices, worker_service
 
 router = APIRouter(dependencies=[Depends(get_current_worker)])
 
@@ -51,3 +54,14 @@ async def fail(job_id: int, payload: WorkerFailure, background: BackgroundTasks,
     answer = await worker_service.fail(db, job_id, worker, payload.error)
     await upload_notices.tell_uploader(db, job_id, background)
     return answer
+
+@router.get("/embeddings/todo", response_model=list[EmbeddingTodo])
+async def embeddings_todo(db: AsyncSession = Depends(get_db)):
+    return await embedding_service.jobs_to_embed(db)
+
+
+@router.post("/embeddings")
+async def save_embeddings(payload: EmbeddingBatch, db: AsyncSession = Depends(get_db)):
+    saved = await embedding_service.save_embeddings(db, [item.model_dump() for item in payload.items])
+    return {"saved": saved}
+    
