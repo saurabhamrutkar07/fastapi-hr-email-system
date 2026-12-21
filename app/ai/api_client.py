@@ -96,6 +96,16 @@ class WorkerAPI(ColdReachAPI):
         """The vectors made for them; the reply says how many the server saved."""
         return self.request("POST", "/worker/chunks", json={"items": items})
     
+    def claim_draft(self) -> Optional[dict]:
+        """The next AI email draft to write (Step 20), or None: {id, title, company, jd, pieces}."""
+        return self.request("POST", "/worker/drafts/claim")
+
+    def draft_result(self, draft_id: int, payload: dict) -> dict:
+        return self.request("POST", f"/worker/drafts/{draft_id}/result", json=payload)
+
+    def draft_fail(self, draft_id: int, error: str) -> dict:
+        return self.request("POST", f"/worker/drafts/{draft_id}/fail", json={"error": error[:500]})
+
     def download(self, url: str) -> bytes:
         """A file from its private S3 link (straight from S3, not through our server)."""
         try:

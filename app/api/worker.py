@@ -21,8 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.worker_auth import get_current_worker
 from app.database.database import get_db
 from app.models.models import WorkerToken
-from app.schemas.worker import ChunkBatch, ChunkTodo, EmbeddingBatch, EmbeddingTodo, LeaseResponse, WorkerFailure, WorkerJob, WorkerResult
-from app.services import embedding_service, upload_notices, worker_service
+from app.schemas.worker import ChunkBatch, ChunkTodo, DraftJob, DraftResult, EmbeddingBatch, EmbeddingTodo, LeaseResponse, WorkerFailure, WorkerJob, WorkerResult
+from app.services import draft_service, embedding_service, upload_notices, worker_service
 
 router = APIRouter(dependencies=[Depends(get_current_worker)])
 
@@ -78,3 +78,24 @@ async def save_chunks(payload: ChunkBatch, db: AsyncSession = Depends(get_db)):
     saved = await embedding_service.save_chunk_embeddings(db, [item.model_dump() for item in payload.items])
     return {"saved": saved}
 
+
+
+# ---------------------------------------------------------------- AI email drafts (Step 20 t4)
+@router.post("/drafts/claim", response_model=DraftJob, responses={204: {"description": "No draft to write"}})
+async def claim_draft(worker: WorkerToken = Depends(get_current_worker), db: AsyncSession = Depends(get_db)):
+    """The oldest draft waiting, with the job and the resume pieces to write it from."""
+    draft = await draft_service.claim_draft(db, worker)
+    return draft if draft else Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/drafts/{draft_id}/result")
+async def draft_result(draft_id: int, payload: DraftResult, worker: WorkerToken = Depends(get_current_worker),
+                       db: AsyncSession = Depends(get_db)):
+    """The written draft: the server rebuilds the body from the sentences and checks it again."""
+    return await draft_service.save_draft(db, draft_id, worker, payload)
+
+
+@router.post("/drafts/{draft_id}/fail")
+async def draft_fail(draft_id: int, payload: WorkerFailure, worker: WorkerToken = Depends(get_current_worker),
+                     db: AsyncSession = Depends(get_db)):
+    return await draft_service.fail_draft(db, draft_id, worker, payload.error)

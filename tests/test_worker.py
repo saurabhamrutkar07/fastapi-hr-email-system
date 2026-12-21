@@ -302,8 +302,9 @@ def load_worker_script():
 class FakeServer:
     """Plays the server's side of WorkerAPI and records every call."""
 
-    def __init__(self, jobs=(), claim_errors=0, todo=(), chunk_todo=()):
+    def __init__(self, jobs=(), claim_errors=0, todo=(), chunk_todo=(), drafts=()):
         self.jobs, self.claim_errors, self.calls = list(jobs), claim_errors, []
+        self.drafts = list(drafts)              # AI email drafts asked for (Step 20)
         self.todo = list(todo)                  # jobs that need a vector (Step 19)
         self.chunk_todo = list(chunk_todo)      # resume/JD chunks that need a vector (Step 20)
 
@@ -344,6 +345,18 @@ class FakeServer:
     def save_chunks(self, items):
         self.calls.append(("save_chunks", items))
         return {"saved": len(items)}
+
+    def claim_draft(self):
+        self.calls.append(("claim_draft",))
+        return self.drafts.pop(0) if self.drafts else None
+
+    def draft_result(self, draft_id, payload):
+        self.calls.append(("draft_result", draft_id, payload))
+        return {"status": "done"}
+
+    def draft_fail(self, draft_id, error):
+        self.calls.append(("draft_fail", draft_id, error))
+        return {"status": "queued"}
 
     def download(self, url):
         self.calls.append(("download", url))
@@ -500,3 +513,28 @@ def test_ctrl_c_stops_it_cleanly(worker, capsys):
             raise KeyboardInterrupt
     worker(Interrupting(), rounds=5)
     assert "Stopped." in capsys.readouterr().out
+
+
+DRAFT = {"id": 4, "title": "Python Developer", "company": "Zoho Pvt Ltd", "jd": "FastAPI, PostgreSQL",
+         "pieces": [{"chunk_id": 9, "heading": "Skills", "text": "Python, FastAPI, PostgreSQL"}]}
+
+
+def test_with_no_upload_it_writes_a_draft_before_making_vectors(worker, monkeypatch):
+    written = {"subject": "Python Developer", "sentences": [], "sources": [], "weak": [], "model": "m", "seconds": 1.0}
+    monkeypatch.setattr(script, "write", lambda title, company, jd, pieces: written)
+    server = FakeServer(drafts=[DRAFT], todo=[{"job_id": 7, "text": "QA Engineer"}])
+    monkeypatch.setattr(script, "embed", lambda texts: [[0.5] * 768 for _ in texts])
+    worker(server, rounds=2)
+    names = [call[0] for call in server.calls]
+    assert names.index("draft_result") < names.index("embeddings_todo")      # drafts come before vectors
+    assert server.called("draft_result") == [("draft_result", 4, written)]
+
+
+def test_a_draft_the_model_couldnt_write_goes_back_with_the_reason(worker, monkeypatch, capsys):
+    def broken(*args):
+        raise ValueError("The model's reply wasn't JSON")
+    monkeypatch.setattr(script, "write", broken)
+    server = FakeServer(drafts=[DRAFT])
+    worker(server, rounds=1)
+    assert server.called("draft_fail") == [("draft_fail", 4, "Couldn't write it: The model's reply wasn't JSON")]
+    assert "couldn't write draft #4" in capsys.readouterr().out

@@ -8,8 +8,11 @@ or a number that isn't in the pieces a sentence cites (a made-up "40%") is a
 problem. A person always reviews the draft; HR gets it without the [cN] marks.
 """
 
+import time
 import re 
 
+from app.ai.embeddings import embed
+from app.ai.providers import OllamaProvider
 from pydantic import BaseModel
 
 MIN_WORDS, MAX_WORDS = 80, 200          # what HR gets, after the [cN] marks are removed
@@ -129,3 +132,25 @@ def check_draft(body: str, pieces: list[dict]) -> list[str]:
     if not MIN_WORDS <= words <= MAX_WORDS:
         problems.append(f"{words} words (keep it {MIN_WORDS}-{MAX_WORDS})")
     return problems
+
+
+def write(title: str, company: str, jd: str, pieces: list[dict], provider=None) -> dict:
+    """
+    Asks the model for a draft, then works out its citations with embeddings (the
+    model only says which sentences state a fact). Returns what the worker sends
+    back (schemas/worker.DraftResult); the server rebuilds the body and checks it.
+    """
+    provider = provider or OllamaProvider()
+    started = time.perf_counter()
+    reply = provider.read(SYSTEM, build_request(title, company, jd, pieces), [], DraftReply.model_json_schema())   # blank 1: the job + numbered pieces
+    seconds = time.perf_counter() - started
+    draft = DraftReply.model_validate_json(reply.raw)                        # blank 2: the model's JSON text
+
+    texts = [s.text for s in draft.sentences]
+    vectors = embed(texts + [p["text"] for p in pieces])                       # blank 3: one call for sentences and pieces
+    sentence_vectors, piece_vectors = vectors[:len(texts)], vectors[len(texts):]
+    scores = [[sum(a * b for a, b in zip(sv, pv)) for pv in piece_vectors] for sv in sentence_vectors]
+    sources, weak = cite(draft, scores)                                       # blank 4: the code picks the citations
+
+    return {"subject": draft.subject, "sentences": [s.model_dump() for s in draft.sentences],
+            "sources": sources, "weak": weak, "model": reply.model, "seconds": round(seconds, 1)}   # blank 5

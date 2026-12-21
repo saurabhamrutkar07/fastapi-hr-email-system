@@ -75,3 +75,28 @@ class ChunkEmbedding(BaseModel):
 
 class ChunkBatch(BaseModel):
     items: list[ChunkEmbedding] = Field(..., max_length=20)     # the todo list never gives more than 20
+
+# ---------------------------------------------------------------- AI email drafts (Step 20 t4)
+class DraftJob(BaseModel):
+    """A draft the worker claimed: the job, and the resume pieces to write from ([c1] = the first)."""
+    id: int
+    title: str
+    company: str
+    jd: str
+    pieces: list[dict]                  # {chunk_id, heading, text}, most relevant first
+
+
+class DraftSentence(BaseModel):
+    text: str = Field(max_length=1000)
+    states_fact: bool
+
+
+class DraftResult(BaseModel):
+    """What the worker sends back: the model's sentences, the citations the worker worked out from
+    embeddings, and its weak-match warnings. The server rebuilds the body and checks it again."""
+    subject: str = Field(max_length=200)
+    sentences: list[DraftSentence] = Field(min_length=1, max_length=40)
+    sources: list[list[int]]            # per sentence, the piece numbers it cites
+    weak: list[str] = Field(default=[], max_length=40)
+    model: str = Field(max_length=50)
+    seconds: float
