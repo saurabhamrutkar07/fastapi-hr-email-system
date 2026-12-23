@@ -15,6 +15,7 @@ import Select from '../components/Select'
 import RecipientPicker, { MAX_RECIPIENTS } from '../components/send/RecipientPicker'
 import ReviewDialog from '../components/send/ReviewDialog'
 import SendResults from '../components/send/SendResults'
+import AiDraft from '../components/send/AiDraft'
 import useApi from '../hooks/useApi'
 import useSetupStatus from '../hooks/useSetupStatus'
 
@@ -137,6 +138,15 @@ export default function SendPage() {
                 Not for this job
               </button>
             </div>
+          )}
+          {opening && (
+            <AiDraft
+              job={opening}
+              onUse={(t) => {
+                setTemplateId(t.id)
+                templates.refresh()
+              }}
+            />
           )}
           <div className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2 sm:p-5">
             <Field id="send-profile" label="Your details" hint={`${profile.job_position} · ${profile.experience_years} years · ${profile.skills.join(', ')}`}>
