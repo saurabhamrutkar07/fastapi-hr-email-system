@@ -332,7 +332,7 @@ class JobApplication(Base):
 
 # An upload's journey: the AI reads it, the uploader checks it, an admin decides
 EXTRACTION_STATUSES = ("queued", "processing", "done", "failed", "submitted", "approved", "rejected", "discarded")
-
+DRAFT_STATUSES = ("queued", "processing", "done", "failed")    # an email draft: no admin review, the user reviews it
 
 class ExtractionJob(Base):
     """
@@ -784,3 +784,73 @@ class OAuthLoginCode(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class TextChunk(Base):
+    """
+    A piece of a resume or of a job description, for RAG (Step 20).
+
+    Exactly one of resume_id / job_id is set. The server cuts the text into
+    chunks (by headings, else ~600 characters with overlap); the laptop worker
+    fills `embedding`, like jobs.embedding in Step 19. A new resume or an
+    edited JD replaces its chunks, so a chunk never outlives its text.
+    """
+    __tablename__ = "text_chunks"
+    __table_args__ = (
+        # exactly one owner: a resume OR a job
+        CheckConstraint("(resume_id IS NULL) <> (job_id IS NULL)", name="ck_text_chunks_one_owner"),
+        # no two chunks in the same place of the same text 
+        UniqueConstraint("resume_id", "position", name="uq_text_chunks_resume_position"),
+        UniqueConstraint("job_id", "position", name="uq_text_chunks_job_position"),
+        # nearest chunks by cosine distance (the <=> operator)
+        Index("ix_text_chunks_embedding_hnsw", "embedding", postgresql_using="hnsw", 
+              postgresql_ops={"embedding":"vector_cosine_ops"})
+    )
+    id = Column(Integer, primary_key=True)
+    resume_id = Column(Integer, ForeignKey("user_resumes.id",ondelete="CASCADE"), nullable=True, index=True)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True, index=True)
+    position = Column(Integer, nullable=False)                      # 0, 1, 2... in reading order
+    heading = Column(String(100), nullable=True)                    # "Projects", "Requirements"; NULL for size-cut chunks
+    text = Column(Text, nullable=False)
+    embedding = Column(Vector(768), nullable=True)                         # 768 numbers, filled by the worker
+    embedding_model = Column(String(100), nullable=True)            # e.g. "nomic-embed-text/search_document"
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)    
+    
+
+class EmailDraft(Base):
+    """
+    One AI cold-email draft for one job (Step 20 t4).
+
+    status:  queued -> processing -> done, or failed after 3 tries
+    The table is the queue, like extraction_jobs: the laptop worker claims the
+    oldest queued draft and holds it with a lease (locked_at). The worker writes
+    it from the resume pieces; the user always reviews it before anything is sent.
+    """
+
+    __tablename__ = "email_drafts"
+    __table_args__ = (
+        CheckConstraint(f"status IN {DRAFT_STATUSES}", name="ck_email_drafts_status"),             # blank 1: the constant you just added
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_id = Column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)   # blank 2: job deleted -> its drafts go too
+    resume_id = Column(Integer, ForeignKey("user_resumes.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String(20), nullable=False, default="queued", server_default="queued", index=True)  # blank 3: a new draft waits
+
+    # The worker's lease (same as extraction_jobs)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    locked_by = Column(String(100), nullable=True)
+    error = Column(String(500), nullable=True)                  # why it failed, shown to the user
+
+    # What the model was given and what it wrote
+    pieces = Column(JSONB, nullable=True)                      # blank 4: a copy of the pieces [c1]..[cN] (a list of dicts)
+    subject = Column(String(200), nullable=True)
+    body = Column(Text, nullable=True)                          # with [cN] marks; HR gets clean(body)
+    problems = Column(JSONB, nullable=True)                     # the checks' warnings, shown at review
+    model = Column(String(50), nullable=True)
+    seconds = Column(Float, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)       # blank 5: always filled
+    finished_at = Column(DateTime(timezone=True), nullable=True)

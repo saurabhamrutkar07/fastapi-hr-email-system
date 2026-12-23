@@ -31,6 +31,7 @@ from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.extractions import router as extractions_router
 from app.api.worker import router as worker_router
+from app.api.drafts import router as drafts_router
 
 
 # ============================================================
@@ -232,6 +233,13 @@ app.include_router(
     extractions_router,
     prefix="/extractions",
     tags=["AI uploads"],
+)
+
+# AI email drafts (Step 20): the user asks, the laptop worker writes, the user reviews
+app.include_router(
+    drafts_router,
+    prefix="/drafts",
+    tags=["AI drafts"],
 )
 
 # The laptop worker (Step 17): reads uploads with the local AI; only a worker token opens these

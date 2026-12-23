@@ -10,6 +10,7 @@ Job openings API (app/api/jobs.py). Every route needs a signed-in user.
 - POST   /jobs/{id}/reject      admins only, with a reason
 - POST   /jobs/{id}/close       admins only
 - GET    /jobs/{id}/similar     admins only: jobs like this one (same company, closest JD)
+- GET    /jobs/{id}/match       how well my active resume fits it: skills matched, missing, a level
 - PUT    /jobs/{id}/my-status   my application status for this job (saved ... offer)
 - DELETE /jobs/{id}/my-status   stop tracking it
 
@@ -23,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import User
-from app.schemas.jobs import JobRequest, JobResponse, MyStatusRequest, RejectRequest, SimilarJob
-from app.services import embedding_service, job_service
+from app.schemas.jobs import JobMatch, JobRequest, JobResponse, MyStatusRequest, RejectRequest, SimilarJob
+from app.services import embedding_service, job_service, match_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -95,3 +96,9 @@ async def close_job(job_id: int, admin: User = Depends(require_admin), db: Async
 async def similar_jobs(job_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """Jobs at the same company with the closest JD; empty until the laptop worker has made this job's vector."""
     return await embedding_service.similar_jobs(db, job_id)
+
+
+@router.get("/{job_id}/match", response_model=JobMatch)
+async def match(job_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Skills the JD asks for that my active resume shows, and the ones it doesn't. No AI: works with the worker off."""
+    return await match_service.match_for_job(db, current_user, job_id)

@@ -9,6 +9,7 @@ from app.core.security import get_current_user
 from app.core.s3_storage import s3_storage
 from app.models.models import User, UserResume
 from app.schemas.resume import ResumeResponse
+from app.services.chunk_service import replace_chunks, resume_text
 
 router = APIRouter()
 
@@ -92,6 +93,8 @@ async def upload_resume(
     )
 
     db.add(resume)
+    await db.flush()                                                # gives resume.id
+    await replace_chunks(db,resume_text(file_bytes), resume_id=resume.id)
     await db.commit()
     await db.refresh(resume)
 

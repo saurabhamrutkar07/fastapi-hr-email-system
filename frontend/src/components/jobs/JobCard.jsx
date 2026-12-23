@@ -4,6 +4,7 @@ import { getErrorMessage } from '../../api/client'
 import { ButtonLink } from '../Button'
 import Icon from '../Icon'
 import SimilarJobs from './SimilarJobs'
+import JobMatch from './JobMatch'
 import { APPLICATION_STATUSES, statusInfo } from './applicationStatus'
 const DAY = 24 * 60 * 60 * 1000
 
@@ -165,7 +166,7 @@ export default function JobCard({ job, actions, canAddHr, showSimilar, onStatusC
                     </p>
                 )}
                 {showSimilar && <SimilarJobs jobId={job.id} />}
-
+                {job.status === 'approved' && <JobMatch jobId={job.id} />}
                 {/* The JD: two lines until opened. React shows it as plain text, never as HTML */}
                 {job.description && (
                     <p className={showJd ? 'whitespace-pre-line text-sm leading-relaxed' : 'line-clamp-2 text-sm text-muted'}>

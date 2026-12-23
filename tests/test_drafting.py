@@ -1,0 +1,124 @@
+"""
+The draft prompt and the checks on what the model writes (Step 20 t4).
+Pure text in, text out: no model, no database, so these run in milliseconds.
+Resume pieces are made up (example data only).
+"""
+from app.ai.drafting import (CLOSE, MAX_WORDS, MIN_WORDS, SUPPORT_MIN, DraftReply, build_request,
+                             check_draft, cite, clean, tidy, with_marks)
+
+PIECES = [
+    {"heading": "Professional summary", "text": "Backend engineer with 2.5 years of Python, FastAPI and PostgreSQL."},
+    {"heading": "Professional experience", "text": "Built async REST APIs with Redis caching and cut query time by 30%."},
+    {"heading": None, "text": "Priya Test, priya.test@example.com"},
+]
+
+FILLER = ("I enjoy building small, well-tested services and I would be glad to talk about "
+          "how I could help your team ship reliable features for the people who use them. ")
+
+
+def good_body() -> str:
+    """A draft that follows every rule: cited facts, numbers from the cited piece, 80-200 words."""
+    return ("I am a backend engineer with 2.5 years of Python and FastAPI [c1]. "
+            "I built async REST APIs with Redis caching and cut query time by 30% [c2]. " + FILLER * 3).strip()
+
+
+# ------------------------------------------------------------------ the prompt
+
+def test_the_job_goes_inside_job_tags_and_the_pieces_are_numbered_from_c1():
+    request = build_request("Python Developer", "Example Co", "  Build APIs.  ", PIECES)
+    assert request.startswith("<job>\nTitle: Python Developer\n")
+    assert "Build APIs.\n</job>" in request                     # the JD is trimmed and closed off
+    assert "[c1] (Professional summary) Backend engineer" in request
+    assert "[c2] (Professional experience) Built async" in request
+    assert "[c3] (Header) Priya Test" in request                 # a piece with no heading
+    assert "[c0]" not in request and "[c4]" not in request
+
+
+# ------------------------------------------------------------------ the checks
+
+def test_a_draft_that_follows_the_rules_has_no_problems():
+    assert check_draft(good_body(), PIECES) == []
+
+
+def test_a_citation_to_a_piece_it_was_not_given_is_caught():
+    body = good_body().replace("[c2]", "[c9]")
+    problems = check_draft(body, PIECES)
+    assert "cites pieces it wasn't given: [c9]" in problems
+
+
+def test_a_draft_built_on_fewer_than_two_pieces_is_caught():
+    body = good_body().replace("[c2]", "[c1]")
+    assert "cites fewer than 2 resume pieces" in check_draft(body, PIECES)
+
+
+def test_a_made_up_number_is_caught():
+    body = good_body().replace("30%", "40%")
+    assert check_draft(body, PIECES) == ["'40' isn't in the pieces this sentence cites"]
+
+
+def test_a_real_number_from_another_piece_still_needs_that_piece_cited():
+    body = good_body().replace("2.5 years of Python and FastAPI [c1]", "2.5 years of Python and FastAPI [c2] [c1]")
+    assert check_draft(body, PIECES) == []                       # cites both: fine
+    body = good_body().replace("30% [c2]", "30% [c1] [c2]").replace("FastAPI [c1]", "FastAPI [c2]")
+    assert check_draft(body, PIECES) == ["'2.5' isn't in the pieces this sentence cites"]
+
+
+def test_a_number_in_an_uncited_sentence_is_caught():
+    body = good_body() + " I have led 5 projects."
+    assert "'5' isn't in the pieces this sentence cites" in check_draft(body, PIECES)
+
+
+def test_too_short_or_too_long_is_caught():
+    short = "I know FastAPI [c1]. I used Redis [c2]."
+    assert check_draft(short, PIECES) == [f"6 words (keep it {MIN_WORDS}-{MAX_WORDS})"]
+    long = good_body() + " " + FILLER * 10
+    assert any(p.endswith(f"words (keep it {MIN_WORDS}-{MAX_WORDS})") for p in check_draft(long, PIECES))
+
+
+# ------------------------------------------------------------------ tidy and clean
+
+def test_a_citation_after_the_full_stop_is_moved_before_it():
+    assert tidy("I know FastAPI. [c1] I used Redis. [c2] [c1]") == "I know FastAPI [c1]. I used Redis [c2] [c1]."
+    body = good_body().replace("FastAPI [c1].", "FastAPI. [c1]")  # the model put it after the full stop
+    assert check_draft(body, PIECES) == []                       # still counts for its own sentence
+
+
+def test_hr_gets_the_draft_without_its_citation_marks():
+    assert clean("I know FastAPI [c1]. I used Redis [c2] [c1].") == "I know FastAPI. I used Redis."
+
+
+# ------------------------------------------------------------------ citations by code
+
+def reply(*sentences) -> DraftReply:
+    """A model reply: (text, states_fact) pairs."""
+    return DraftReply(subject="Python Developer",
+                      sentences=[{"text": t, "states_fact": f} for t, f in sentences])
+
+
+def test_a_fact_sentence_cites_its_closest_piece_and_a_polite_one_cites_nothing():
+    draft = reply(("I have 2.5 years of Python.", True), ("I would be glad to talk.", False))
+    scores = [[0.81, 0.70, 0.40],           # sentence 1 vs pieces 1, 2, 3
+              [0.30, 0.20, 0.10]]           # sentence 2: no fact, so its scores don't matter
+    assert cite(draft, scores) == ([[1], []], [])
+
+
+def test_a_second_piece_within_close_of_the_best_is_cited_too_but_never_a_third():
+    draft = reply(("I built async APIs with Redis.", True))
+    near = 0.80 - CLOSE / 2
+    assert cite(draft, [[0.70, 0.80, near, near]]) == ([[2, 3]], [])       # two near ties: only the first is kept
+    assert cite(draft, [[0.70, 0.80, 0.80 - 2 * CLOSE]]) == ([[2]], [])    # not close enough
+
+
+def test_a_weak_match_keeps_its_closest_piece_and_gets_a_warning():
+    draft = reply(("I have led teams of 20 engineers.", True))
+    low = SUPPORT_MIN - 0.05
+    assert cite(draft, [[low - 0.1, low]]) == ([[2]], [f"sentence 1: weak match ({low:.2f}), check it against c2"])
+
+
+def test_the_code_s_citations_go_before_each_full_stop_and_pass_the_checks():
+    draft = reply(("I have 2.5 years of Python and FastAPI.", True),
+                  ("I cut query time by 30%!", True),
+                  ("I would be glad to talk", False))
+    body = with_marks(draft, [[1], [2, 1], []])
+    assert body == "I have 2.5 years of Python and FastAPI [c1]. I cut query time by 30% [c2] [c1]! I would be glad to talk"
+    assert check_draft(body + " " + FILLER * 3, PIECES) == []

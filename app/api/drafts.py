@@ -1,0 +1,32 @@
+"""
+AI email drafts API (Step 20 t4). Every route needs a signed-in user.
+
+- POST /drafts        {job_id}: queue a draft for this job from my active resume (the
+                      laptop worker writes it); asking again while it waits returns the same one
+- GET  /drafts/{id}   my draft: its status, then the email, its warnings and the pieces it cites
+
+The rules live in app/services/draft_service.py.
+"""
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import get_current_user
+from app.database.database import get_db
+from app.models.models import User
+from app.schemas.drafts import DraftRequest, DraftResponse
+from app.services import draft_service
+
+router = APIRouter(dependencies=[Depends(get_current_user)])
+
+
+@router.post("", response_model=DraftResponse, status_code=status.HTTP_202_ACCEPTED)
+async def request_draft(payload: DraftRequest, current_user: User = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)):
+    """202: accepted, not written yet. Poll GET /drafts/{id} until status is done or failed."""
+    return await draft_service.request_draft(db, current_user, payload.job_id)
+
+
+@router.get("/{draft_id}", response_model=DraftResponse)
+async def get_draft(draft_id: int, current_user: User = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)):
+    return await draft_service.get_draft(db, current_user, draft_id)

@@ -9,8 +9,9 @@ and in spare time turns job descriptions into vectors (Step 19).
 It asks for work every 10 seconds; the server never connects to the laptop.
 While the AI reads, a second thread renews the job's lease every minute.
 Ctrl+C stops it; an upload it was reading goes back to the queue within 5 minutes.
-With no upload waiting, it asks which jobs need a vector and makes up to 20 at a time;
-uploads always come first.
+With no upload waiting, it writes an AI email draft if one was asked for (Step 20);
+with nothing else to do, it makes vectors for jobs and resume/JD chunks, up to 20 at a time.
+Uploads come first, then drafts, then vectors.
 """
 import argparse
 import os
@@ -24,6 +25,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so "app" can be imported
 from app.ai.api_client import LIVE_URL, LOCAL_URL, APIError, WorkerAPI
+from app.ai.drafting import write
 from app.ai.embeddings import MODEL_TAG, embed
 from app.ai.extractor import extract
 from app.ai.inputs import from_files, from_text
@@ -80,6 +82,19 @@ def work_on(api: WorkerAPI, job: dict) -> None:
     print(f"  upload #{job['id']} done in {payload['seconds']} s")
 
 
+def write_draft(api: WorkerAPI, draft: dict) -> None:
+    """One AI email draft: the model writes it, the code works out its citations, the server checks it."""
+    print(f"Writing draft #{draft['id']} for {draft['title']!r} ({len(draft['pieces'])} resume pieces)...")
+    try:
+        payload = write(draft["title"], draft["company"], draft["jd"], draft["pieces"])
+    except (ValueError, ValidationError, httpx.HTTPError) as error:
+        print(f"  couldn't write draft #{draft['id']}: {error}")
+        api.draft_fail(draft["id"], f"Couldn't write it: {error}")
+        return
+    answer = api.draft_result(draft["id"], payload)
+    print(f"  draft #{draft['id']} {answer['status']} in {payload['seconds']} s")
+
+
 def embed_jobs(api: WorkerAPI) -> int:
     """Spare time: vectors for jobs that need one. Returns how many the server saved."""
     todo = api.embeddings_todo()
@@ -89,6 +104,17 @@ def embed_jobs(api: WorkerAPI) -> int:
     items = [{"job_id": job["job_id"], "text": job["text"], "model": MODEL_TAG, "embedding": vector}
              for job, vector in zip(todo, vectors)]
     return api.save_embeddings(items)["saved"]
+
+
+def embed_chunks(api: WorkerAPI) -> int:
+    """Spare time: vectors for resume and JD chunks (RAG, Step 20). Returns how many were saved."""
+    todo = api.chunks_todo()
+    if not todo:
+        return 0
+    vectors = embed([chunk["text"] for chunk in todo])
+    items = [{"chunk_id": chunk["chunk_id"], "model": MODEL_TAG, "embedding": vector}
+             for chunk, vector in zip(todo, vectors)]
+    return api.save_chunks(items)["saved"]
 
 
 def main(argv: list[str], sleep=time.sleep, rounds=None) -> None:
@@ -121,12 +147,19 @@ def main(argv: list[str], sleep=time.sleep, rounds=None) -> None:
             wait = IDLE_SECONDS
             if job is None:
                 try:
-                    saved = embed_jobs(api)
+                    draft = api.claim_draft()                        # no upload waiting: a draft someone asked for?
+                    if draft is not None:
+                        write_draft(api, draft)
+                        continue
+                except APIError as error:
+                    print(f"  draft: {error}")
+                try:
+                    saved = embed_jobs(api) + embed_chunks(api)
                 except (APIError, httpx.HTTPError, ValueError) as error:
-                    print(f"Couldn't make job vectors: {error}")
+                    print(f"Couldn't make vectors: {error}")         # jobs or chunks: the same Ollama and server
                     saved = 0 
                 if saved:
-                    print(f"Saved {saved} job vector(s).")
+                    print(f"Saved {saved} vector(s).")               # job vectors + resume/JD chunk vectors
                 else:
                     sleep(IDLE_SECONDS)
                 continue

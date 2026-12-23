@@ -14,7 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import MODEL_TAG, job_text
-from app.models.models import Job
+from app.models.models import Job, TextChunk
 from app.services.job_service import now, shown_status
 
 
@@ -51,7 +51,38 @@ async def save_embeddings(db: AsyncSession,items: list[dict]) -> int:
         job.embedding_model = MODEL_TAG
         saved += 1 
     await db.commit()
-    return saved                            
+    return saved
+
+
+async def chunks_to_embed(db: AsyncSession, limit:int = 20) -> list[dict]:
+    """Up to `limit` resume/JD chunks that need a vector, oldest first, as {chunk_id, text}."""
+    rows = (await db.execute(
+        select(TextChunk.id , TextChunk.text)
+        .where(or_(TextChunk.embedding.is_(None), TextChunk.embedding_model != MODEL_TAG))
+        .order_by(TextChunk.id)
+        .limit(limit)
+    )).all()
+    return [{"chunk_id": r.id, "text": r.text} for r in rows]
+
+
+async def save_chunk_embeddings(db:AsyncSession, items:list[dict]) -> int:
+    """
+    Saves each vector made with MODEL_TAG for a chunk that still exists. No text check:
+    a chunk's text never changes (a new JD or resume replaces its chunks with new ids).
+    """
+    if not items:
+        return 0 
+    ids = [item["chunk_id"] for item in items]
+    chunks = {c.id:c for c in (await db.scalars(select(TextChunk).where(TextChunk.id.in_(ids)))).all()}
+    saved = 0
+    for item in items:
+        chunk = chunks.get(item["chunk_id"])
+        if chunk is None or item["model"] != MODEL_TAG:
+            continue                               # replaced since, or made by another model/prefix
+        chunk.embedding, chunk.embedding_model = item["embedding"], MODEL_TAG
+        saved += 1 
+    await db.commit()
+    return saved
 
 
 async def similar_jobs(db: AsyncSession, job_id: int, limit: int = 5) -> list[dict]:

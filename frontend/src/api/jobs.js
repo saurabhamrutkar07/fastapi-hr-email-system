@@ -24,6 +24,8 @@ export const jobsApi = {
     close: (id) => api.post(`/jobs/${id}/close`).then((res) => res.data),
     // Saved jobs at the same company with a close JD (pgvector); [] until the laptop worker made this job's vector
     similar: (id) => api.get(`/jobs/${id}/similar`).then((res) => res.data),
+    // How my active resume fits this JD (skills, no AI): {level, matched, missing, ...}; 400 without a resume
+    match: (id) => api.get(`/jobs/${id}/match`).then((res) => res.data),
     
     // The application tracker: my status for a job (returns the updated job), or stop tracking it
     setMyStatus: (id, status) => api.put(`/jobs/${id}/my-status`, { status }).then((res) => res.data),
