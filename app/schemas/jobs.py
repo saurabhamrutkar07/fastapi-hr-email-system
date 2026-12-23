@@ -93,3 +93,13 @@ class SimilarJob(BaseModel):
     experience: Optional[str] = None
     status: str                 # pending, approved or closed (rejected never)
     similarity: float           # cosine, 0-1
+
+
+class JobMatch(BaseModel):
+    """How well my active resume fits a job, from skills (app/ai/skills.py), not vectors."""
+    level: Literal["strong", "medium", "weak", "unknown"]   # unknown: the JD names too few skills
+    matched: list[str]          # required skills my resume shows
+    missing: list[str]          # required skills it doesn't
+    wanted: int                 # how many required skills the JD names
+    bonus_matched: list[str]    # "Nice to have" skills I have
+    bonus_missing: list[str]

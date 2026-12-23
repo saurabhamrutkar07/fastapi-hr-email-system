@@ -27,7 +27,8 @@ HEADINGS = {
     # job descriptions
     "about the role", "about the job", "about us", "about the company", "job description",
     "responsibilities", "key responsibilities", "what you will do", "what you'll do",
-    "requirements", "qualifications", "must have", "nice to have", "preferred qualifications",
+    "requirements", "qualifications", "must have", "nice to have", "good to have", "bonus", "bonus points",
+    "preferred qualifications",
     "who you are", "benefits", "perks", "what we offer",
 }
 
