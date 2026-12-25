@@ -18,6 +18,7 @@ from app.ai.providers import GeminiProvider
 from app.core.config import DAILY_DRAFT_LIMIT
 from app.database.database import AsyncSessionLocal
 from app.models.models import Company, EmailDraft, Job, User, UserResume
+from app.services.consent_service import CONSENT_NEEDED, has_consent, require_consent
 from app.services.embedding_service import embed_missing
 from app.services.job_service import find_job
 from app.services.retrieval_service import match_chunks
@@ -63,6 +64,7 @@ async def request_draft(db: AsyncSession, user: User, job_id: int, background: B
     429 after today's DAILY_DRAFT_LIMIT new drafts.
     """
     await require_ai(db)
+    await require_consent(db, user)                                             # 403 until the user said yes to the AI terms
     await find_job(db, job_id, user)                                            # 404 if they can't see it
 
     resume_id = await db.scalar(
@@ -138,6 +140,10 @@ async def start(db: AsyncSession, draft_id: int) -> EmailDraft | None:
         return None
     if not await ai_enabled(db):                            # switched off after it was asked for
         give_up(draft, AI_OFF_MESSAGE)
+        await db.commit()
+        return None
+    if not await has_consent(db, await db.get(User, draft.user_id)):    # took consent back after asking
+        give_up(draft, CONSENT_NEEDED)
         await db.commit()
         return None
     if draft.status == "processing" and draft.locked_at and draft.locked_at > now() - STUCK:

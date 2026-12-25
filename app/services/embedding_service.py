@@ -25,8 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.embeddings import MODEL_TAG, embed, job_text
 from app.ai.scrub import scrub
 from app.database.database import AsyncSessionLocal
-from app.models.models import Job, TextChunk, User, UserResume
+from app.models.models import AiConsent, Job, TextChunk, User, UserResume
 from common.Logger import Logger
+from app.services.consent_service import TERMS_VERSION
 from app.services.job_service import now, shown_status
 from app.services.settings_service import ai_enabled
 
@@ -69,6 +70,18 @@ async def save_embeddings(db: AsyncSession,items: list[dict]) -> int:
     return saved
 
 
+def consented_users():
+    """
+    Ids of users whose newest ai_consents row is a yes to the current terms (Step 21 t6),
+    as a subquery: one pass over the log, newest row per user (DISTINCT ON).
+    """
+    newest = (select(AiConsent.user_id, AiConsent.action, AiConsent.terms_version)
+              .distinct(AiConsent.user_id)
+              .order_by(AiConsent.user_id, AiConsent.id.desc())
+              .subquery())
+    return select(newest.c.user_id).where(newest.c.action == "granted", newest.c.terms_version == TERMS_VERSION)
+
+
 async def chunks_to_embed(db: AsyncSession, limit:int = 20) -> list[dict]:
     """
     Up to `limit` resume/JD chunks that need a vector, oldest first, as
@@ -79,6 +92,7 @@ async def chunks_to_embed(db: AsyncSession, limit:int = 20) -> list[dict]:
         .outerjoin(UserResume, UserResume.id == TextChunk.resume_id)      # JD chunks have no resume:
         .outerjoin(User, User.id == UserResume.user_id)                   # outer joins keep them, with name None
         .where(or_(TextChunk.embedding.is_(None), TextChunk.embedding_model != MODEL_TAG))
+        .where(or_(TextChunk.resume_id.is_(None), User.id.in_(consented_users())))   # Step 21 t6: resume text only with consent
         .order_by(TextChunk.id)
         .limit(limit)
     )).all()

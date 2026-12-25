@@ -27,7 +27,7 @@ from app.models.models import User
 from app.schemas.extractions import (AiStatus, ApprovalResult, ExtractionDetail, ExtractionResponse,
                                      ExtractionStatus, ResultEdit, ReviewPreview)
 from app.schemas.jobs import RejectRequest
-from app.services import embedding_service, extraction_service
+from app.services import consent_service, embedding_service, extraction_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -40,6 +40,7 @@ async def upload(
     db: AsyncSession = Depends(get_db),
 ):
     """Screenshots of one post (1 to 4), one PDF, or pasted text. The laptop worker reads it later."""
+    await consent_service.require_consent(db, current_user)                  # AI Upload needs a yes (Step 21 t6)
     return await extraction_service.create_extraction(db, current_user, files, text)
 
 

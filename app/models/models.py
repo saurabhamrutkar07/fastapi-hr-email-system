@@ -333,6 +333,7 @@ class JobApplication(Base):
 # An upload's journey: the AI reads it, the uploader checks it, an admin decides
 EXTRACTION_STATUSES = ("queued", "processing", "done", "failed", "submitted", "approved", "rejected", "discarded")
 DRAFT_STATUSES = ("queued", "processing", "done", "failed")    # an email draft: no admin review, the user reviews it
+AI_CONSENT_ACTIONS = ("granted", "withdrawn")                   # a user's answer to the AI terms
 
 class ExtractionJob(Base):
     """
@@ -869,3 +870,22 @@ class EmailDraft(Base):
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)       # blank 5: always filled
     finished_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class AiConsent(Base):
+    """
+    Every yes or no a user gives to the AI terms (Step 21 t6), one new row each time.
+    Rows are never changed or deleted (an audit log): the user's newest row is their answer now.
+    terms_version says which terms they answered; new terms (v2) need a new yes.
+    """
+    __tablename__ = "ai_consents"
+    __table_args__ = (
+        CheckConstraint(f"action IN {AI_CONSENT_ACTIONS}", name="ck_ai_consents_action"),
+        Index("ix_ai_consents_user_newest", "user_id", "id"),     # "this user's newest row" stays fast
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)        # user deleted -> their rows go too
+    action = Column(String(10), nullable=False)                                                  # granted | withdrawn
+    terms_version = Column(String(30), nullable=False)                                           # "v1", "v2"...
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
