@@ -80,32 +80,6 @@ class WorkerAPI(ColdReachAPI):
     def fail(self, job_id: int, error: str) -> dict:
         return self.request("POST", f"/worker/jobs/{job_id}/fail", json={"error": error[:500]})
 
-    def embeddings_todo(self) -> list[dict]:
-        """Jobs that need a JD vector (up to 20): [{job_id, text}, ...]."""
-        return self.request("GET", "/worker/embeddings/todo")
-
-    def save_embeddings(self, items:list[dict]) -> dict:
-        """The vectors made for them; the reply says how many the server saved."""
-        return self.request("POST", "/worker/embeddings", json={"items": items})
-
-    def chunks_todo(self) -> list[dict]:
-        """Resume and JD chunks that need a vector (up to 20): [{chunk_id, text}, ...]."""
-        return self.request("GET", "/worker/chunks/todo")
-
-    def save_chunks(self, items: list[dict]) -> dict:
-        """The vectors made for them; the reply says how many the server saved."""
-        return self.request("POST", "/worker/chunks", json={"items": items})
-    
-    def claim_draft(self) -> Optional[dict]:
-        """The next AI email draft to write (Step 20), or None: {id, title, company, jd, pieces}."""
-        return self.request("POST", "/worker/drafts/claim")
-
-    def draft_result(self, draft_id: int, payload: dict) -> dict:
-        return self.request("POST", f"/worker/drafts/{draft_id}/result", json=payload)
-
-    def draft_fail(self, draft_id: int, error: str) -> dict:
-        return self.request("POST", f"/worker/drafts/{draft_id}/fail", json={"error": error[:500]})
-
     def download(self, url: str) -> bytes:
         """A file from its private S3 link (straight from S3, not through our server)."""
         try:

@@ -56,6 +56,8 @@ import app.api.auth as auth_api  # noqa: E402
 import app.api.smtp_credentials as smtp_api  # noqa: E402
 import app.services.send_service as send_service  # noqa: E402
 import app.services.upload_notices as upload_notices  # noqa: E402
+import app.services.draft_service as draft_service  # noqa: E402
+import app.services.embedding_service as embedding_service  # noqa: E402
 from app.core.s3_storage import s3_storage  # noqa: E402
 from app.database.database import engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -171,6 +173,21 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    # Voyage (vectors, Step 20 t8): off by default, like a missing key, so no test ever
+    # calls the real API and vectors stay empty, as before. A test that wants vectors
+    # puts in its own fake (tests/test_embed_missing.py).
+    def voyage_off(texts, names=()):
+        raise ValueError("Voyage is off in tests")
+
+    monkeypatch.setattr(embedding_service, "embed", voyage_off)
+
+    # AI drafts (Step 20 t8): POST /drafts doesn't start writing in tests, so a draft
+    # stays "queued" like before. tests/test_drafts.py calls the real writer itself.
+    async def writer_off(draft_id):
+        return None
+
+    monkeypatch.setattr(draft_service, "write_in_background", writer_off)
 
     return f
 

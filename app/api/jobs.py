@@ -18,7 +18,7 @@ The rules themselves live in app/services/job_service.py.
 """
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, require_admin
@@ -50,14 +50,19 @@ async def get_job(job_id: int, current_user: User = Depends(get_current_user), d
 
 
 @router.post("", response_model=JobResponse, status_code=status.HTTP_201_CREATED)
-async def add_job(payload: JobRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await job_service.create_job(db, payload, current_user)
+async def add_job(payload: JobRequest, background: BackgroundTasks, current_user: User = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)):
+    job = await job_service.create_job(db, payload, current_user)
+    background.add_task(embedding_service.embed_missing_quietly)     # its vectors, after the response (Step 20 t8)
+    return job
 
 
 @router.put("/{job_id}", response_model=JobResponse)
-async def edit_job(job_id: int, payload: JobRequest, current_user: User = Depends(get_current_user),
-                   db: AsyncSession = Depends(get_db)):
-    return await job_service.update_job(db, job_id, payload, current_user)
+async def edit_job(job_id: int, payload: JobRequest, background: BackgroundTasks,
+                   current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    job = await job_service.update_job(db, job_id, payload, current_user)
+    background.add_task(embedding_service.embed_missing_quietly)     # a new JD clears its vectors; make new ones
+    return job
 
 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -84,8 +84,8 @@ def test_the_provider_name_ignores_spaces_and_capitals():
 
 
 def test_an_unknown_provider_says_which_ones_exist():
-    with pytest.raises(ValueError, match="'gemini' is not set up. Choose one of: ollama"):
-        get_provider("gemini")
+    with pytest.raises(ValueError, match="'openai' is not set up. Choose one of: ollama, gemini"):
+        get_provider("openai")
 
 
 def test_ollama_options_refuse_a_misspelled_name():

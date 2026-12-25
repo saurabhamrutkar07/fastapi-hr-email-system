@@ -302,11 +302,8 @@ def load_worker_script():
 class FakeServer:
     """Plays the server's side of WorkerAPI and records every call."""
 
-    def __init__(self, jobs=(), claim_errors=0, todo=(), chunk_todo=(), drafts=()):
+    def __init__(self, jobs=(), claim_errors=0):
         self.jobs, self.claim_errors, self.calls = list(jobs), claim_errors, []
-        self.drafts = list(drafts)              # AI email drafts asked for (Step 20)
-        self.todo = list(todo)                  # jobs that need a vector (Step 19)
-        self.chunk_todo = list(chunk_todo)      # resume/JD chunks that need a vector (Step 20)
 
     def __call__(self, url, token):
         self.url, self.token = url, token
@@ -327,36 +324,6 @@ class FakeServer:
 
     def fail(self, job_id, error):
         self.calls.append(("fail", job_id, error))
-
-    def embeddings_todo(self):
-        self.calls.append(("embeddings_todo",))
-        todo, self.todo = self.todo, []       # hand them out once, like a real server after saving
-        return todo
-
-    def save_embeddings(self, items):
-        self.calls.append(("save_embeddings", items))
-        return {"saved": len(items)}
-
-    def chunks_todo(self):
-        self.calls.append(("chunks_todo",))
-        todo, self.chunk_todo = self.chunk_todo, []     # handed out once, like the job todo
-        return todo
-
-    def save_chunks(self, items):
-        self.calls.append(("save_chunks", items))
-        return {"saved": len(items)}
-
-    def claim_draft(self):
-        self.calls.append(("claim_draft",))
-        return self.drafts.pop(0) if self.drafts else None
-
-    def draft_result(self, draft_id, payload):
-        self.calls.append(("draft_result", draft_id, payload))
-        return {"status": "done"}
-
-    def draft_fail(self, draft_id, error):
-        self.calls.append(("draft_fail", draft_id, error))
-        return {"status": "queued"}
 
     def download(self, url):
         self.calls.append(("download", url))
@@ -406,36 +373,6 @@ def test_it_works_for_the_local_backend_unless_told_live(worker):
 def test_with_nothing_to_do_it_waits_10_seconds(worker):
     server = FakeServer()
     assert worker(server, rounds=3) == [10, 10, 10] and len(server.called("claim")) == 3
-
-
-def test_with_no_upload_it_makes_vectors_for_jobs_that_need_one(worker, monkeypatch):
-    monkeypatch.setattr(script, "embed", lambda texts: [[0.5] * 768 for _ in texts])
-    server = FakeServer(todo=[{"job_id": 7, "text": "QA Engineer"}, {"job_id": 9, "text": "Python Developer"}])
-    pauses = worker(server, rounds=2)
-    (_, items), = server.called("save_embeddings")
-    assert [(i["job_id"], i["text"], i["model"]) for i in items] == [
-        (7, "QA Engineer", script.MODEL_TAG), (9, "Python Developer", script.MODEL_TAG)]
-    assert pauses == [10]   # no pause right after saving (more may be waiting); then nothing left
-
-
-def test_with_no_upload_it_also_makes_vectors_for_resume_and_jd_chunks(worker, monkeypatch):
-    monkeypatch.setattr(script, "embed", lambda texts: [[0.5] * 768 for _ in texts])
-    server = FakeServer(chunk_todo=[{"chunk_id": 3, "text": "Projects\nColdReach: cold emails to HRs"}])
-    pauses = worker(server, rounds=2)
-    (_, items), = server.called("save_chunks")
-    # no text sent back: a chunk's text never changes, the server only checks the chunk still exists
-    assert items == [{"chunk_id": 3, "model": script.MODEL_TAG, "embedding": [0.5] * 768}]
-    assert pauses == [10]
-
-
-def test_if_ollama_fails_while_making_vectors_it_waits_and_keeps_going(worker, monkeypatch, capsys):
-    def broken(texts):
-        raise script.httpx.ConnectError("Ollama went away")
-    monkeypatch.setattr(script, "embed", broken)
-    server = FakeServer(todo=[{"job_id": 7, "text": "QA Engineer"}])
-    assert worker(server, rounds=2) == [10, 10]
-    assert server.called("save_embeddings") == []
-    assert "Couldn't make vectors" in capsys.readouterr().out
 
 
 def test_while_ollama_is_off_it_takes_no_job(worker, monkeypatch):
@@ -513,28 +450,3 @@ def test_ctrl_c_stops_it_cleanly(worker, capsys):
             raise KeyboardInterrupt
     worker(Interrupting(), rounds=5)
     assert "Stopped." in capsys.readouterr().out
-
-
-DRAFT = {"id": 4, "title": "Python Developer", "company": "Zoho Pvt Ltd", "jd": "FastAPI, PostgreSQL",
-         "pieces": [{"chunk_id": 9, "heading": "Skills", "text": "Python, FastAPI, PostgreSQL"}]}
-
-
-def test_with_no_upload_it_writes_a_draft_before_making_vectors(worker, monkeypatch):
-    written = {"subject": "Python Developer", "sentences": [], "sources": [], "weak": [], "model": "m", "seconds": 1.0}
-    monkeypatch.setattr(script, "write", lambda title, company, jd, pieces: written)
-    server = FakeServer(drafts=[DRAFT], todo=[{"job_id": 7, "text": "QA Engineer"}])
-    monkeypatch.setattr(script, "embed", lambda texts: [[0.5] * 768 for _ in texts])
-    worker(server, rounds=2)
-    names = [call[0] for call in server.calls]
-    assert names.index("draft_result") < names.index("embeddings_todo")      # drafts come before vectors
-    assert server.called("draft_result") == [("draft_result", 4, written)]
-
-
-def test_a_draft_the_model_couldnt_write_goes_back_with_the_reason(worker, monkeypatch, capsys):
-    def broken(*args):
-        raise ValueError("The model's reply wasn't JSON")
-    monkeypatch.setattr(script, "write", broken)
-    server = FakeServer(drafts=[DRAFT])
-    worker(server, rounds=1)
-    assert server.called("draft_fail") == [("draft_fail", 4, "Couldn't write it: The model's reply wasn't JSON")]
-    assert "couldn't write draft #4" in capsys.readouterr().out

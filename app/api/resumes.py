@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, UploadFile, File
 from sqlalchemy import select, func 
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
@@ -10,6 +10,7 @@ from app.core.s3_storage import s3_storage
 from app.models.models import User, UserResume
 from app.schemas.resume import ResumeResponse
 from app.services.chunk_service import replace_chunks, resume_text
+from app.services.embedding_service import embed_missing_quietly
 
 router = APIRouter()
 
@@ -35,6 +36,7 @@ async def get_own_resume(db:AsyncSession, user_id : int , resume_id : int) -> Us
 
 @router.post("/upload", response_model=ResumeResponse,status_code=status.HTTP_201_CREATED)
 async def upload_resume(
+    background: BackgroundTasks,
     file: UploadFile = File(...),
     current_user : User = Depends(get_current_user),
     db : AsyncSession = Depends(get_db),
@@ -96,6 +98,7 @@ async def upload_resume(
     await db.flush()                                                # gives resume.id
     await replace_chunks(db,resume_text(file_bytes), resume_id=resume.id)
     await db.commit()
+    background.add_task(embed_missing_quietly)                      # vectors for the new chunks, after the response (Step 20 t8)
     await db.refresh(resume)
 
     return ResumeResponse(

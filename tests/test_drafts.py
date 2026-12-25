@@ -1,12 +1,17 @@
 """
-AI email drafts (Step 20 t4): asking for a draft and reading it back.
-Vectors are set by hand (tests/test_retrieval.py), so no Ollama is needed.
+AI email drafts (Step 20 t4): asking for a draft and reading it back, and the server
+writing it in the background (t8). Vectors are set by hand (tests/test_retrieval.py);
+the AI (drafting.write) is faked, so no Gemini or Voyage is called.
 """
 from app.database.database import AsyncSessionLocal
 from app.models.models import EmailDraft
+from app.services import draft_service
+from app.services.draft_service import write_in_background     # the real one (conftest turns it off for POST /drafts)
 from tests.helpers import headers_for
 from tests.test_jobs import add_job
-from tests.test_retrieval import set_job_vector, setup
+from app.ai.embeddings import MODEL_TAG
+from app.models.models import Job
+from tests.test_retrieval import JOB_VECTOR, set_job_vector, setup
 
 
 async def ask(client, who, job_id):
@@ -45,12 +50,11 @@ async def test_a_user_without_a_resume_is_told_to_upload_one(client, admin, othe
     assert "Upload a resume first" in r.json()["detail"]
 
 
-async def test_a_job_the_ai_has_not_read_yet_is_refused_for_now(client, admin, user):
+async def test_a_job_without_vectors_is_accepted_now(client, admin, user):
     job_id, _, _ = await setup(client, admin, user)
-    await set_job_vector(job_id, numbers=None, model=None)       # the worker hasn't made its vector yet
+    await set_job_vector(job_id, numbers=None, model=None)       # no 409 any more: the writer makes the vectors
     r = await ask(client, user, job_id)
-    assert r.status_code == 409
-    assert "Try again in a few minutes" in r.json()["detail"]
+    assert r.status_code == 202 and r.json()["status"] == "queued"
 
 
 async def test_someone_elses_pending_job_or_draft_is_not_found(client, admin, user, other_user):
@@ -68,16 +72,14 @@ async def test_signed_out_people_get_nothing(client):
     assert (await client.get("/drafts/1")).status_code == 403
 
 
-# ------------------------------------------------------------------ the laptop worker's side
+# ------------------------------------------------------------------ helpers for the writer tests
 from datetime import datetime, timedelta, timezone
-
-from tests.test_worker import as_worker, make_worker
 
 POLITE = "I would be glad to talk about how I could help your team build reliable services for its users."
 
 
 def result(extra_fact=None, sources=None):
-    """A written draft as the worker sends it: two cited facts, polite lines to pass 80 words."""
+    """What drafting.write returns: two cited facts, polite lines to pass 80 words."""
     sentences = [{"text": "I work with Python, FastAPI and PostgreSQL.", "states_fact": True},
                  {"text": "I built ColdReach, which writes cold emails to HRs.", "states_fact": True}]
     if extra_fact:
@@ -93,78 +95,133 @@ async def queued_draft(client, admin, user):
     return job_id, (await ask(client, user, job_id)).json()["id"]
 
 
-async def test_the_worker_claims_a_draft_with_the_job_and_the_pieces_closest_first(client, admin, user):
-    token = await make_worker()
-    assert (await client.post("/worker/drafts/claim", headers=as_worker(token))).status_code == 204   # nothing yet
+# ------------------------------------------------------------------ the server writes it (Step 20 t8)
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def ai(monkeypatch):
+    """A fake drafting.write: records what it was given; .error makes it fail like Gemini would."""
+    class Fake:
+        calls: list = []
+        error = None
+        extra_fact = None                                       # a third fact sentence, e.g. with a made-up number
+
+    fake = Fake()
+    fake.calls = []
+
+    def fake_write(title, company, jd, pieces, provider=None, names=()):
+        fake.calls.append({"title": title, "company": company, "pieces": pieces, "names": list(names)})
+        if fake.error:
+            raise fake.error
+        return result(extra_fact=fake.extra_fact)
+    monkeypatch.setattr(draft_service, "write", fake_write)
+    return fake
+
+
+async def stored(draft_id) -> EmailDraft:
+    async with AsyncSessionLocal() as session:
+        return await session.get(EmailDraft, draft_id)
+
+
+async def test_the_server_writes_checks_and_saves_the_draft(client, admin, user, ai):
+    _, draft_id = await queued_draft(client, admin, user)
+    await write_in_background(draft_id)
+    draft = await stored(draft_id)
+    assert draft.status == "done" and draft.finished_at is not None and draft.locked_at is None
+    assert draft.body.startswith("I work with Python, FastAPI and PostgreSQL [c1].")   # built by the server
+    assert draft.problems == [] and len(draft.pieces) == 3 and draft.attempts == 1
+    [call] = ai.calls
+    assert call["names"] == ["Asha User"]                       # so writing can scrub the name out
+    assert call["company"] == "Zoho Pvt Ltd" and call["pieces"][0]["heading"] == "Skills"   # closest piece first
+
+
+async def test_a_made_up_number_is_caught_by_the_servers_checks(client, admin, user, ai):
+    _, draft_id = await queued_draft(client, admin, user)
+    ai.extra_fact = "I have 9 years of Python."
+    await write_in_background(draft_id)
+    mine = (await client.get(f"/drafts/{draft_id}", headers=headers_for(user))).json()
+    assert mine["status"] == "done"
+    assert mine["email"].startswith("I work with Python, FastAPI and PostgreSQL. I built ColdReach")   # no [cN] for HR
+    assert mine["problems"] == ["'9' isn't in the pieces this sentence cites"]
+
+
+async def test_missing_vectors_are_made_first_then_it_writes(client, admin, user, ai, monkeypatch):
     job_id, draft_id = await queued_draft(client, admin, user)
+    await set_job_vector(job_id, numbers=None, model=None)
+    made = []
 
-    r = await client.post("/worker/drafts/claim", headers=as_worker(token))
-    assert r.status_code == 200, r.text
-    claimed = r.json()
-    assert (claimed["id"], claimed["title"], claimed["company"], claimed["jd"]) == \
-        (draft_id, "Python Developer", "Zoho Pvt Ltd", "FastAPI, PostgreSQL")
-    assert [p["heading"] for p in claimed["pieces"]] == ["Skills", "Projects", None]   # closest first (0.9, 0.6, 0.3)
-    mine = (await client.get(f"/drafts/{draft_id}", headers=headers_for(user))).json()
-    assert mine["status"] == "processing" and len(mine["pieces"]) == 3                  # the pieces are kept with the draft
-    assert (await client.post("/worker/drafts/claim", headers=as_worker(token))).status_code == 204   # not handed out twice
+    async def fake_embed_missing(db):
+        made.append(True)
+        job = await db.get(Job, job_id)                         # what Voyage would do, in the writer's own session
+        job.embedding, job.embedding_model = JOB_VECTOR, MODEL_TAG
+        await db.commit()
+    monkeypatch.setattr(draft_service, "embed_missing", fake_embed_missing)
+    await write_in_background(draft_id)
+    assert made == [True] and (await stored(draft_id)).status == "done"
 
 
-async def test_the_server_builds_and_checks_the_body_itself(client, admin, user):
-    token = await make_worker()
+async def test_if_vectors_still_cant_be_made_it_fails_with_a_reason(client, admin, user, ai):
+    job_id, draft_id = await queued_draft(client, admin, user)
+    await set_job_vector(job_id, numbers=None, model=None)      # and Voyage is off in tests
+    await write_in_background(draft_id)
+    draft = await stored(draft_id)
+    assert draft.status == "failed" and draft.error.startswith("The AI couldn't write this draft")
+    assert ai.calls == []                                       # Gemini was never asked
+
+
+async def test_a_busy_gemini_fails_it_with_a_try_later_message(client, admin, user, ai):
     _, draft_id = await queued_draft(client, admin, user)
-    await client.post("/worker/drafts/claim", headers=as_worker(token))
-
-    r = await client.post(f"/worker/drafts/{draft_id}/result", headers=as_worker(token),
-                          json=result(extra_fact="I have 9 years of Python."))
-    assert r.status_code == 200 and r.json() == {"status": "done"}, r.text
-    mine = (await client.get(f"/drafts/{draft_id}", headers=headers_for(user))).json()
-    assert mine["body"].startswith("I work with Python, FastAPI and PostgreSQL [c1]. "
-                                   "I built ColdReach, which writes cold emails to HRs [c2]. I have 9 years")
-    assert mine["email"].startswith("I work with Python, FastAPI and PostgreSQL. I built ColdReach")
-    assert mine["problems"] == ["'9' isn't in the pieces this sentence cites"]     # a made-up number, caught here
-    assert mine["finished_at"] is not None
+    ai.error = httpx.HTTPStatusError("429", request=httpx.Request("POST", "https://x"), response=httpx.Response(429))
+    await write_in_background(draft_id)
+    draft = await stored(draft_id)
+    assert draft.status == "failed" and "Try again in a few minutes" in draft.error
+    assert draft.body is None                                   # nothing half-saved
 
 
-async def test_citations_that_dont_match_the_sentences_send_it_back_to_the_queue(client, admin, user):
-    token = await make_worker()
+async def test_a_finished_draft_is_never_written_again(client, admin, user, ai):
     _, draft_id = await queued_draft(client, admin, user)
-    await client.post("/worker/drafts/claim", headers=as_worker(token))
-    r = await client.post(f"/worker/drafts/{draft_id}/result", headers=as_worker(token), json=result(sources=[[1]]))
-    assert r.json() == {"status": "queued"}
-    mine = (await client.get(f"/drafts/{draft_id}", headers=headers_for(user))).json()
-    assert "don't match the sentences" in mine["error"]
+    await write_in_background(draft_id)
+    await write_in_background(draft_id)
+    assert len(ai.calls) == 1
 
 
-async def test_only_the_worker_holding_a_draft_can_finish_it(client, admin, user):
-    token, other = await make_worker(), await make_worker(name="second-laptop")
+async def test_after_three_tries_it_gives_up(client, admin, user, ai):
     _, draft_id = await queued_draft(client, admin, user)
-    await client.post("/worker/drafts/claim", headers=as_worker(token))
-    r = await client.post(f"/worker/drafts/{draft_id}/result", headers=as_worker(other), json=result())
-    assert r.status_code == 409
-
-
-async def test_a_draft_fails_for_good_after_three_tries(client, admin, user):
-    token = await make_worker()
-    _, draft_id = await queued_draft(client, admin, user)
-    for expected in ("queued", "queued", "failed"):
-        await client.post("/worker/drafts/claim", headers=as_worker(token))
-        r = await client.post(f"/worker/drafts/{draft_id}/fail", headers=as_worker(token), json={"error": "Ollama is off"})
-        assert r.json() == {"status": expected}
-    mine = (await client.get(f"/drafts/{draft_id}", headers=headers_for(user))).json()
-    assert (mine["status"], mine["error"]) == ("failed", "Ollama is off")
-
-
-async def test_a_draft_whose_worker_stopped_is_claimed_again(client, admin, user):
-    token = await make_worker()
-    _, draft_id = await queued_draft(client, admin, user)
-    await client.post("/worker/drafts/claim", headers=as_worker(token))
-    async with AsyncSessionLocal() as session:                   # the laptop was closed 11 minutes ago
+    async with AsyncSessionLocal() as session:
         draft = await session.get(EmailDraft, draft_id)
-        draft.locked_at = datetime.now(timezone.utc) - timedelta(minutes=11)
+        draft.attempts = 3
         await session.commit()
-    r = await client.post("/worker/drafts/claim", headers=as_worker(token))
-    assert r.status_code == 200 and r.json()["id"] == draft_id
+    await write_in_background(draft_id)
+    draft = await stored(draft_id)
+    assert draft.status == "failed" and "3 times" in draft.error and ai.calls == []
 
 
-async def test_a_users_login_does_not_open_the_worker_draft_routes(client, user):
-    assert (await client.post("/worker/drafts/claim", headers=headers_for(user))).status_code == 401
+@pytest.fixture
+def started(monkeypatch):
+    """Records which drafts POST /drafts starts writing."""
+    ids = []
+
+    async def record(draft_id):
+        ids.append(draft_id)
+    monkeypatch.setattr(draft_service, "write_in_background", record)
+    return ids
+
+
+async def test_asking_starts_writing_in_the_background(client, admin, user, started):
+    _, draft_id = await queued_draft(client, admin, user)
+    assert started == [draft_id]
+
+
+async def test_asking_again_restarts_a_stuck_draft_but_not_a_fresh_one(client, admin, user, started):
+    job_id, draft_id = await queued_draft(client, admin, user)
+    await ask(client, user, job_id)
+    assert started == [draft_id]                                # fresh: still being written, not started twice
+
+    async with AsyncSessionLocal() as session:                  # the server restarted 5 minutes ago, mid-way
+        draft = await session.get(EmailDraft, draft_id)
+        draft.status, draft.locked_at = "processing", datetime.now(timezone.utc) - timedelta(minutes=5)
+        await session.commit()
+    assert (await ask(client, user, job_id)).json()["id"] == draft_id
+    assert started == [draft_id, draft_id]                      # started again

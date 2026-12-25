@@ -122,3 +122,91 @@ def test_the_code_s_citations_go_before_each_full_stop_and_pass_the_checks():
     body = with_marks(draft, [[1], [2, 1], []])
     assert body == "I have 2.5 years of Python and FastAPI [c1]. I cut query time by 30% [c2] [c1]! I would be glad to talk"
     assert check_draft(body + " " + FILLER * 3, PIECES) == []
+
+
+# ------------------------------------------------------------------ write() (Step 20 t8: on the server, scrubbed)
+
+import json  # noqa: E402
+
+import pytest  # noqa: E402
+
+import app.ai.drafting as drafting  # noqa: E402
+from app.ai.providers import Reply  # noqa: E402
+
+REPLY = {"subject": "Python Developer", "sentences": [
+    {"text": "I build async REST APIs with Redis caching.", "states_fact": True},
+    {"text": "I would be glad to talk.", "states_fact": False}]}
+
+
+class FakeProvider:
+    """Records what it was sent and answers with REPLY."""
+    def __init__(self):
+        self.sent = None
+
+    def read(self, prompt, request, images, schema):
+        self.sent = request
+        return Reply(raw=json.dumps(REPLY), model="fake-model", tokens_in=1, tokens_out=1)
+
+
+@pytest.fixture
+def embedded(monkeypatch):
+    """A fake embed(): sentence 1 matches piece 2 best. Records every text it was given."""
+    seen = []
+
+    def fake_embed(texts, names=()):
+        seen.extend(texts)
+        def vec(t):
+            return [1.0, 0.0] if ("Redis" in t) else [0.0, 1.0]
+        return [vec(t) for t in texts]
+    monkeypatch.setattr(drafting, "embed", fake_embed)
+    return seen
+
+
+def test_write_sends_no_name_email_phone_or_link_to_the_model_or_voyage(embedded):
+    provider = FakeProvider()
+    jd = "Build APIs. Send your CV to hr@zoho.example.com or call +91 98765 43210."
+    drafting.write("Python Developer", "Zoho", jd, PIECES, provider=provider, names=["Priya Test"])
+    everything = provider.sent + " ".join(embedded)
+    for secret in ["Priya", "priya.test@example.com", "hr@zoho.example.com", "98765"]:
+        assert secret not in everything
+    assert "Redis caching" in provider.sent                          # the resume content still goes
+
+
+def test_a_piece_that_was_only_contact_details_keeps_its_number(embedded):
+    provider = FakeProvider()
+    drafting.write("Python Developer", "Zoho", "Build APIs.", PIECES, provider=provider, names=["Priya Test"])
+    assert f"[c3] (Header) {drafting.REMOVED}" in provider.sent       # c3 is still piece 3, so citations line up
+
+
+def test_write_cites_by_embedding_and_returns_what_the_server_saves(embedded):
+    result = drafting.write("Python Developer", "Zoho", "Build APIs.", PIECES, provider=FakeProvider())
+    assert result["subject"] == "Python Developer" and result["model"] == "fake-model"
+    assert result["sources"] == [[2], []]                             # the fact cites piece 2; the polite line cites nothing
+    assert result["weak"] == []
+
+
+def test_without_a_provider_it_uses_the_draft_provider_setting(embedded, monkeypatch):
+    asked = []
+    monkeypatch.setattr(drafting, "get_provider", lambda name: asked.append(name) or FakeProvider())
+    drafting.write("Python Developer", "Zoho", "Build APIs.", PIECES)
+    assert asked == [drafting.DRAFT_PROVIDER]
+
+
+# ------------------------------------------------------------------ t8 C8b: digits inside names aren't numbers
+
+def test_digits_inside_names_like_s3_or_ec2_are_not_numbers_to_check():
+    pieces = [{"heading": "Experience", "text": "Software Engineer at a fintech company."},
+              {"heading": "Projects", "text": "Deployed on AWS EC2 with backups to S3."}]
+    body = ("I am a Software Engineer at 1Silverbullet Pvt. Ltd. [c1]. "
+            "I deployed apps on EC2 and kept backups in S3 [c2]. " + FILLER * 3).strip()
+    assert not [p for p in check_draft(body, pieces) if "isn't in the pieces" in p]
+
+
+def test_a_real_made_up_number_is_still_caught_next_to_a_name():
+    body = ("I cut AWS EC2 costs by 40% [c2]. I am a backend engineer [c1]. " + FILLER * 3).strip()
+    assert "'40' isn't in the pieces this sentence cites" in check_draft(body, PIECES)
+
+
+def test_the_prompt_says_not_to_split_sentences_at_abbreviations():
+    from app.ai.drafting import SYSTEM
+    assert "Pvt. Ltd." in SYSTEM
