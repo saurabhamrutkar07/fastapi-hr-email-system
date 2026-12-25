@@ -126,3 +126,25 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 # against 70% and 2 of 5 emails misread from images for 3b (scripts/eval_extract.py).
 # It needs ~9 GB of free RAM and takes ~3.5 minutes per screenshot on the laptop.
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5vl:7b")
+
+# -----------------------------------------------------------------------------
+# Cloud AI for email drafts (Step 20 t8): runs on the server, so the laptop can be off
+# -----------------------------------------------------------------------------
+# Gemini free tier: no card needed, but Google may keep what we send, so the text
+# is scrubbed first (app/ai/scrub.py). The key lives only in the server's .env
+# (and in $env: on the laptop for a try); never in git, never in chat.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+# A fixed version, not "gemini-flash-lite-latest": Google can swap what "latest"
+# points to, and drafts would change for no reason. Flash-Lite has the biggest free
+# daily limit. C3 probe (fake data): JSON schema kept, 2.2 s, 314 tokens in / 285 out.
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+# Which provider writes drafts (a name in app/ai/providers.PROVIDERS). "ollama" still
+# works for a try on the laptop; switching to a paid model later is this one setting.
+DRAFT_PROVIDER = os.getenv("DRAFT_PROVIDER", "gemini")
+# AI drafts one user may ask for per day (India time). Gemini's free tier allows about
+# 500 requests a day for the whole app, so 10 each leaves room for ~50 active users.
+DAILY_DRAFT_LIMIT = int(os.getenv("DAILY_DRAFT_LIMIT", "10"))
+
+# Voyage AI makes the vectors (app/ai/embeddings.py), also on the server. Free tier,
+# no card: it may keep what we send, so texts are scrubbed first. Same key rules.
+VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")

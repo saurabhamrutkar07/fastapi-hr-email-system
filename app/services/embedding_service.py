@@ -1,21 +1,36 @@
 """
-JD vectors for the laptop worker (Step 19). The server has no Ollama, so the
-worker asks what needs a vector, makes it locally and sends it back.
+Vectors for jobs and resume/JD chunks (Step 19, Step 20; on the server since t8).
 
-jobs_to_embed:    jobs with no vector, or one made by an older model/prefix,
+Until t8 the laptop worker made them with Ollama. Now the server makes them with
+Voyage (embed_missing), so they get made with the laptop off. The same checks
+decide what is saved, whoever made the vector.
+
+jobs_to_embed:    jobs with no vector, or one made by an older model,
                   as {job_id, text}
 save_embeddings:  saves a vector only if it was made with MODEL_TAG and the
-                  job's text hasn't changed since the worker read it
+                  job's text hasn't changed since it was read
+chunks_to_embed:  chunks with no vector, with the resume owner's name to scrub
+embed_missing:    makes and saves what's missing, with Voyage (t8)
+embed_missing_quietly: the same for BackgroundTasks; a failure is logged, the next run retries
 similar_jobs:     the 5 jobs at the same company with the closest JD (cosine, the
                   HNSW index), with a score; the admin decides, nothing is merged
 """
 
+import asyncio
+
+import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.embeddings import MODEL_TAG, job_text
-from app.models.models import Job, TextChunk
+from app.ai.embeddings import MODEL_TAG, embed, job_text
+from app.ai.scrub import scrub
+from app.database.database import AsyncSessionLocal
+from app.models.models import Job, TextChunk, User, UserResume
+from common.Logger import Logger
 from app.services.job_service import now, shown_status
+from app.services.settings_service import ai_enabled
+
+logger = Logger.get_logger()
 
 
 async def jobs_to_embed(db: AsyncSession, limit: int =20) -> list[dict]:
@@ -55,14 +70,19 @@ async def save_embeddings(db: AsyncSession,items: list[dict]) -> int:
 
 
 async def chunks_to_embed(db: AsyncSession, limit:int = 20) -> list[dict]:
-    """Up to `limit` resume/JD chunks that need a vector, oldest first, as {chunk_id, text}."""
+    """
+    Up to `limit` resume/JD chunks that need a vector, oldest first, as
+    {chunk_id, text, names}. names = the resume owner's name (to scrub), [] for a JD chunk.
+    """
     rows = (await db.execute(
-        select(TextChunk.id , TextChunk.text)
+        select(TextChunk.id, TextChunk.text, User.name)
+        .outerjoin(UserResume, UserResume.id == TextChunk.resume_id)      # JD chunks have no resume:
+        .outerjoin(User, User.id == UserResume.user_id)                   # outer joins keep them, with name None
         .where(or_(TextChunk.embedding.is_(None), TextChunk.embedding_model != MODEL_TAG))
         .order_by(TextChunk.id)
         .limit(limit)
     )).all()
-    return [{"chunk_id": r.id, "text": r.text} for r in rows]
+    return [{"chunk_id": r.id, "text": r.text, "names": [r.name] if r.name else []} for r in rows]
 
 
 async def save_chunk_embeddings(db:AsyncSession, items:list[dict]) -> int:
@@ -83,6 +103,49 @@ async def save_chunk_embeddings(db:AsyncSession, items:list[dict]) -> int:
         saved += 1 
     await db.commit()
     return saved
+
+
+async def embed_missing(db: AsyncSession, limit: int = 100) -> dict:
+    """
+    Makes the vectors that are missing (or from an older model) with Voyage and
+    saves them through the same checks as before. Jobs first, then chunks.
+    Returns how many were saved: {"jobs": n, "chunks": m}. Raises if Voyage fails.
+    """
+    saved = {"jobs": 0, "chunks": 0}
+
+    jobs = await jobs_to_embed(db, limit)
+    if jobs:
+        # embed() is a blocking HTTP call (and may wait on a 429): run it off the event loop
+        vectors = await asyncio.to_thread(embed, [job["text"] for job in jobs])
+        saved["jobs"] = await save_embeddings(db, [
+            {**job, "model": MODEL_TAG, "embedding": vector}
+            for job, vector in zip(jobs, vectors)])
+
+    chunks = await chunks_to_embed(db, limit)
+    if chunks:
+        texts = [scrub(chunk["text"], chunk["names"]) for chunk in chunks]
+        vectors = await asyncio.to_thread(embed, texts)
+        saved["chunks"] = await save_chunk_embeddings(db, [
+            {"chunk_id": chunk["chunk_id"], "model": MODEL_TAG, "embedding": vector}
+            for chunk, vector in zip(chunks, vectors)])
+    return saved
+
+
+async def embed_missing_quietly() -> None:
+    """
+    For BackgroundTasks, after a resume upload or a job change: its own DB session
+    (the request's is closed by then). If Voyage is busy or down, the vectors stay
+    empty and the next run (or the backfill) makes them; the request already succeeded.
+    """
+    async with AsyncSessionLocal() as db:
+        if not await ai_enabled(db):                # AI switched off: the next run after it's on catches up
+            logger.info("Vectors skipped: AI is switched off")
+            return
+        try:
+            saved = await embed_missing(db)
+            logger.info(f"Vectors saved: {saved['jobs']} job(s), {saved['chunks']} chunk(s)")
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning(f"Vectors not made this time, the next run retries: {error}")
 
 
 async def similar_jobs(db: AsyncSession, job_id: int, limit: int = 5) -> list[dict]:

@@ -1,6 +1,6 @@
 """
 Resume and JD chunks for RAG (Step 20): when they are made and replaced, how
-the backfill fills the gaps, and the worker routes that give them vectors.
+and how the backfill fills the gaps. (Their vectors: tests/test_embed_missing.py.)
 S3 is faked (conftest.py); the resume PDF is built here so it has real text.
 """
 from botocore.exceptions import ClientError
@@ -8,17 +8,14 @@ from sqlalchemy import select
 
 from app.ai.chunking import chunk_text
 from app.core.s3_storage import s3_storage
-from app.ai.embeddings import DIMENSIONS, MODEL_TAG
 from app.cli.chunks import backfill
 from app.database.database import AsyncSessionLocal
 from app.models.models import ExtractionJob, Job, TextChunk
 from tests.helpers import headers_for
 from tests.test_jobs import JOB, add_job
 from tests.test_upload_review import edit, post, submitted
-from tests.test_worker import as_worker, make_worker
 
 LONG_JD = "Responsibilities\nBuild APIs with FastAPI.\n\nRequirements\n3+ years of Python and PostgreSQL."
-VECTOR = [0.5] * DIMENSIONS
 
 
 def tiny_pdf(lines: list[str]) -> bytes:
@@ -154,53 +151,3 @@ async def test_the_backfill_skips_a_resume_missing_from_s3(client, user, fakes, 
     await backfill()
     assert f"resume #{resume_id}: couldn't download it (NoSuchKey)" in capsys.readouterr().out
     assert await chunks_of(resume_id=resume_id) == []
-
-
-# ------------------------------------------------------------- worker routes
-
-async def test_the_chunk_todo_lists_chunks_without_a_vector(client, admin):
-    token = await make_worker()
-    job = await add_job(client, admin, description=LONG_JD)
-    r = await client.get("/worker/chunks/todo", headers=as_worker(token))
-    assert r.status_code == 200
-    assert r.json() == [{"chunk_id": c[0], "text": c[3]} for c in await chunks_of(job_id=job["id"])]
-
-
-async def test_a_chunk_vector_is_saved_and_leaves_the_todo(client, admin):
-    token = await make_worker()
-    job = await add_job(client, admin, description=LONG_JD)
-    first = (await chunks_of(job_id=job["id"]))[0][0]
-    r = await client.post("/worker/chunks", headers=as_worker(token),
-                          json={"items": [{"chunk_id": first, "model": MODEL_TAG, "embedding": VECTOR}]})
-    assert r.json() == {"saved": 1}
-    async with AsyncSessionLocal() as session:
-        chunk = await session.get(TextChunk, first)
-        assert list(chunk.embedding) == VECTOR and chunk.embedding_model == MODEL_TAG
-    todo = (await client.get("/worker/chunks/todo", headers=as_worker(token))).json()
-    assert first not in [t["chunk_id"] for t in todo]
-
-
-async def test_a_vector_for_a_replaced_chunk_or_another_model_is_not_saved(client, admin):
-    token = await make_worker()
-    job = await add_job(client, admin, description=LONG_JD)
-    old = (await chunks_of(job_id=job["id"]))[0][0]
-    current = (await chunks_of(job_id=job["id"]))[1][0]
-    await client.put(f"/jobs/{job['id']}", headers=headers_for(admin), json={**JOB, "description": "Must have\nDjango"})
-    items = [{"chunk_id": old, "model": MODEL_TAG, "embedding": VECTOR},                       # replaced by the edit
-             {"chunk_id": current, "model": "some-other-model/search_query", "embedding": VECTOR}]
-    r = await client.post("/worker/chunks", headers=as_worker(token), json={"items": items})
-    assert r.json() == {"saved": 0}
-
-
-async def test_a_chunk_vector_must_have_exactly_768_numbers(client, admin):
-    token = await make_worker()
-    job = await add_job(client, admin, description=LONG_JD)
-    first = (await chunks_of(job_id=job["id"]))[0][0]
-    r = await client.post("/worker/chunks", headers=as_worker(token),
-                          json={"items": [{"chunk_id": first, "model": MODEL_TAG, "embedding": [0.5] * 767}]})
-    assert r.status_code == 422
-
-
-async def test_a_users_login_does_not_open_the_chunk_routes(client, user):
-    r = await client.get("/worker/chunks/todo", headers=headers_for(user))
-    assert r.status_code == 401

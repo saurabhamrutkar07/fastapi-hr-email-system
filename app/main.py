@@ -32,6 +32,7 @@ from app.api.jobs import router as jobs_router
 from app.api.extractions import router as extractions_router
 from app.api.worker import router as worker_router
 from app.api.drafts import router as drafts_router
+from app.api.ai import router as ai_router
 
 
 # ============================================================
@@ -240,6 +241,13 @@ app.include_router(
     drafts_router,
     prefix="/drafts",
     tags=["AI drafts"],
+)
+
+# The AI switch (Step 20 t8): anyone signed in can read it, admins turn cloud AI on or off
+app.include_router(
+    ai_router,
+    prefix="/ai",
+    tags=["AI switch"],
 )
 
 # The laptop worker (Step 17): reads uploads with the local AI; only a worker token opens these

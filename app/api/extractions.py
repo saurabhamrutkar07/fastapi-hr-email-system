@@ -18,7 +18,7 @@ The rules themselves live in app/services/extraction_service.py.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, require_admin
@@ -27,7 +27,7 @@ from app.models.models import User
 from app.schemas.extractions import (AiStatus, ApprovalResult, ExtractionDetail, ExtractionResponse,
                                      ExtractionStatus, ResultEdit, ReviewPreview)
 from app.schemas.jobs import RejectRequest
-from app.services import extraction_service
+from app.services import embedding_service, extraction_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -91,8 +91,11 @@ async def preview(extraction_id: int, admin: User = Depends(require_admin), db: 
 
 
 @router.post("/{extraction_id}/approve", response_model=ApprovalResult)
-async def approve(extraction_id: int, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    return await extraction_service.approve(db, extraction_id, admin)
+async def approve(extraction_id: int, background: BackgroundTasks, admin: User = Depends(require_admin),
+                  db: AsyncSession = Depends(get_db)):
+    result = await extraction_service.approve(db, extraction_id, admin)
+    background.add_task(embedding_service.embed_missing_quietly)     # vectors for the jobs it added (Step 20 t8)
+    return result
 
 
 @router.post("/{extraction_id}/reject", response_model=ExtractionDetail)

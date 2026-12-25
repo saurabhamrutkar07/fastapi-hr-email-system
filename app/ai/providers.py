@@ -2,8 +2,8 @@
 The AI model behind one small interface (the adapter pattern).
 
 The rest of the code calls provider.read(...) and gets a Reply back. It never
-knows which model ran. VISION_PROVIDER in .env picks the provider; a cloud
-model for the server is added later as one new class in PROVIDERS.
+knows which model ran. VISION_PROVIDER in .env picks the provider; the
+cloud one (GeminiProvider, Step 20 t8) was added as one new class in PROVIDERS.
 """
 from dataclasses import dataclass
 from typing import Protocol
@@ -11,7 +11,7 @@ from typing import Protocol
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from app.core.config import OLLAMA_MODEL, OLLAMA_URL, VISION_PROVIDER
+from app.core.config import GEMINI_API_KEY, GEMINI_MODEL, OLLAMA_MODEL, OLLAMA_URL, VISION_PROVIDER
 
 
 @dataclass
@@ -60,8 +60,55 @@ class OllamaProvider:
                      tokens_in=data.get("prompt_eval_count", 0), tokens_out=data.get("eval_count", 0))
 
 
+class GeminiProvider:
+    """
+    Google's Gemini over plain REST (Step 20 t8). Runs on the server, so drafts
+    work with the laptop off. Free tier: Google may keep what we send, so callers
+    scrub the text first (app/ai/scrub.py). Text only for now (no images).
+    """
+    BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(self, api_key: str | None = None, model: str = GEMINI_MODEL,
+                 timeout: float = 60, max_tokens: int = 2048):
+        self.api_key = api_key if api_key is not None else GEMINI_API_KEY   # read now, so tests can swap it
+        if not self.api_key:
+            raise ValueError("GEMINI_API_KEY is not set")
+        self.model = model
+        self.url = f"{self.BASE}/models/{model}:generateContent"
+        self.timeout = timeout          # the probe took 2.2 s; 60 s covers a slow day
+        self.max_tokens = max_tokens    # a hard cap on the reply; a draft used 285
+
+    def read(self, prompt: str, request: str, images: list[str], schema: dict) -> Reply:
+        if images:
+            raise ValueError("GeminiProvider reads text only for now")
+        body = {
+            "systemInstruction": {"parts": [{"text": prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": request}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": schema,
+                "maxOutputTokens": self.max_tokens,
+                "temperature": 0,                                   # 3.5 still honours it (3.6+ ignores it)
+                "thinkingConfig": {"thinkingLevel": "MINIMAL"},     # no paid-for "thinking" tokens
+            },
+        }
+        # The key goes in a header, not ?key= in the URL, so it never shows up in an error or a log
+        response = httpx.post(self.url, headers={"x-goog-api-key": self.api_key}, json=body, timeout=self.timeout)
+        response.raise_for_status()             # 429 = the free daily limit is used up, 400 = a bad request
+        data = response.json()
+
+        candidate = data["candidates"][0]
+        if candidate.get("finishReason") != "STOP":
+            raise ValueError(f"Gemini stopped early: {candidate.get('finishReason')}")    # MAX_TOKENS = cut off mid-JSON
+        usage = data.get("usageMetadata", {})
+        return Reply(raw="".join(part.get("text", "") for part in candidate["content"]["parts"]),
+                     model=self.model,
+                     tokens_in=usage.get("promptTokenCount", 0),
+                     tokens_out=usage.get("candidatesTokenCount", 0))
+
+
 # Name in .env -> the class that talks to it
-PROVIDERS = {"ollama": OllamaProvider}
+PROVIDERS = {"ollama": OllamaProvider, "gemini": GeminiProvider}
 
 
 def get_provider(name: str = VISION_PROVIDER) -> VisionProvider:

@@ -263,7 +263,7 @@ class Job(Base):
     status:      pending -> approved -> closed, or pending -> rejected
     expires_at:  approved_at + 30 days; after it the job counts as closed
                  (the list query checks the time, no nightly job needed)
-    embedding:   the JD as 768 numbers, made by the laptop worker (NULL until then);
+    embedding:   the JD as 1024 numbers, made by Voyage on the server (NULL until then);
                  used to find similar jobs (pgvector)
     """
 
@@ -282,10 +282,10 @@ class Job(Base):
     experience = Column(String(50), nullable=True)      # e.g. "2-4 years"
     description = Column(Text, nullable=True)           # the JD
     source_url = Column(String(500), nullable=True)     # where the opening was seen
-    # AI: the JD as 768 numbers (nomic-embed-text), made later by the laptop worker.
+    # AI: the JD as 1024 numbers (Voyage voyage-4, Step 20 t8), made on the server.
     # NULL until then. embedding_model says which model + prefix made it, so 
     # vectors from different models are never compared
-    embedding = Column(Vector(768), nullable=True)
+    embedding = Column(Vector(1024), nullable=True)
     embedding_model = Column(String(100), nullable=True)
 
     status = Column(String(20), nullable=False, default="pending", server_default="pending", index=True)
@@ -791,8 +791,8 @@ class TextChunk(Base):
     A piece of a resume or of a job description, for RAG (Step 20).
 
     Exactly one of resume_id / job_id is set. The server cuts the text into
-    chunks (by headings, else ~600 characters with overlap); the laptop worker
-    fills `embedding`, like jobs.embedding in Step 19. A new resume or an
+    chunks (by headings, else ~600 characters with overlap); Voyage fills
+    `embedding` on the server (Step 20 t8), like jobs.embedding. A new resume or an
     edited JD replaces its chunks, so a chunk never outlives its text.
     """
     __tablename__ = "text_chunks"
@@ -812,10 +812,25 @@ class TextChunk(Base):
     position = Column(Integer, nullable=False)                      # 0, 1, 2... in reading order
     heading = Column(String(100), nullable=True)                    # "Projects", "Requirements"; NULL for size-cut chunks
     text = Column(Text, nullable=False)
-    embedding = Column(Vector(768), nullable=True)                         # 768 numbers, filled by the worker
-    embedding_model = Column(String(100), nullable=True)            # e.g. "nomic-embed-text/search_document"
+    embedding = Column(Vector(1024), nullable=True)                        # 1024 numbers, made by Voyage on the server
+    embedding_model = Column(String(100), nullable=True)            # e.g. "voyage-4/document"
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)    
     
+
+class AppSetting(Base):
+    """
+    App-wide settings an admin can change without a deploy (Step 20 t8), one row per key.
+
+    ai_enabled: false turns off all cloud AI (Gemini drafts and Voyage vectors) at once,
+    e.g. if a free limit runs out or something looks wrong. No row = the default (on).
+    """
+    __tablename__ = "app_settings"
+
+    key = Column(String(50), primary_key=True)
+    value = Column(JSONB, nullable=False)                       # true/false now; JSON so later settings can be numbers or lists
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
 
 class EmailDraft(Base):
     """

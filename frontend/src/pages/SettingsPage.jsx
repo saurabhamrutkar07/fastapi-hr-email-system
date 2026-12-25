@@ -1,4 +1,5 @@
 import { useAuth } from '../auth/context'
+import AiSwitchSection from '../components/settings/AiSwitchSection'
 import GmailSection from '../components/settings/GmailSection'
 import PasswordSection from '../components/settings/PasswordSection'
 import ProfileSection from '../components/settings/ProfileSection'
@@ -19,6 +20,7 @@ export default function SettingsPage() {
       <ProfileSection />
       <PasswordSection />
       {user.role === 'admin' && <TestModeSection/>}
+      {user.role === 'admin' && <AiSwitchSection/>}
     </div>
   )
 }

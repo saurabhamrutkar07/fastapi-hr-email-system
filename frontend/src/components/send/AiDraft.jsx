@@ -1,22 +1,26 @@
 import { useEffect, useState } from 'react'
 import { getErrorMessage } from '../../api/client'
+import { aiApi } from '../../api/ai'
 import { draftsApi } from '../../api/drafts'
+import useApi from '../../hooks/useApi'
 import Alert from '../Alert'
 import Button from '../Button'
 import DraftView from './DraftView'
 
-const POLL_MS = 4000                                // how often to ask "is it written yet?" (a draft takes 2-4 minutes)
+const POLL_MS = 4000                                // how often to ask "is it written yet?" (the server takes ~10 seconds)
 const WAITING = ['queued', 'processing']            // the statuses that mean "not ready yet"
 
-// "Write this email with AI" on the Send page, for one job: asks the laptop AI for a draft
+// "Write this email with AI" on the Send page, for one job: asks the server's AI for a draft
 // from my active resume, waits for it, then shows it. onUse(template): the template it was saved as.
+// Hidden while an admin has switched AI off.
 export default function AiDraft({job, onUse}) {
+    const ai = useApi(aiApi.status)
     const [draft, setDraft] = useState(null)        // the latest answer from the server
     const [error, setError] = useState('')
     const [asking, setAsking] = useState(false)
     const waiting = Boolean(draft) && WAITING.includes(draft.status)
 
-    // The button: queue a draft (400 without a resume, 409 until the AI has read the job and resume)
+    // The button: queue a draft (400 without a resume, 429 after today's limit, 503 if AI was just switched off)
     async function ask() {
         setAsking(true)
         setError('')
@@ -44,6 +48,10 @@ export default function AiDraft({job, onUse}) {
         return () => clearTimeout(timer)       // page closed before the timer fired -> cancel it
     }, [draft])
 
+    // AI switched off: no box at all (the user writes the email with a template as before).
+    // If the status call itself failed, show the box anyway: the server still says 503 when it's off.
+    if (ai.loading || ai.data?.enabled === false) return null
+
     return (
         <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -65,10 +73,10 @@ export default function AiDraft({job, onUse}) {
             {waiting && !error && (
                 <p role="status" className="flex items-center gap-2 text-[13.5px] text-muted">
                     <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />
-                    The AI is writing it on your laptop… this takes 2–4 minutes. If nothing happens for 10 minutes, check that the laptop worker is on.
+                    The AI is writing it… this usually takes under a minute.
                 </p>
             )}
-            {draft?.status === 'failed' && <Alert>The AI couldn’t write it: {draft.error}</Alert>}
+            {draft?.status === 'failed' && <Alert>{draft.error}</Alert>}
             {draft?.status === 'done' && <DraftView key={draft.id} draft={draft} job={job} onUse={onUse} />}
         </section>
     )
