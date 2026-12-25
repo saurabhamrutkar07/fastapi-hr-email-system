@@ -5,6 +5,7 @@ The rest of the code calls provider.read(...) and gets a Reply back. It never
 knows which model ran. VISION_PROVIDER in .env picks the provider; the
 cloud one (GeminiProvider, Step 20 t8) was added as one new class in PROVIDERS.
 """
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -67,6 +68,8 @@ class GeminiProvider:
     scrub the text first (app/ai/scrub.py). Text only for now (no images).
     """
     BASE = "https://generativelanguage.googleapis.com/v1beta"
+    WAITS = (5, 15, 30)                 # seconds between tries; 50 s in all stays under the 3-minute STUCK restart
+    RETRY = {429, 500, 502, 503, 504}   # busy or briefly down: worth another try. 400/401 are our fault: stop.
 
     def __init__(self, api_key: str | None = None, model: str = GEMINI_MODEL,
                  timeout: float = 60, max_tokens: int = 2048):
@@ -93,8 +96,12 @@ class GeminiProvider:
             },
         }
         # The key goes in a header, not ?key= in the URL, so it never shows up in an error or a log
-        response = httpx.post(self.url, headers={"x-goog-api-key": self.api_key}, json=body, timeout=self.timeout)
-        response.raise_for_status()             # 429 = the free daily limit is used up, 400 = a bad request
+        for wait in (*self.WAITS, None):
+            response = httpx.post(self.url, headers={"x-goog-api-key": self.api_key}, json=body, timeout=self.timeout)
+            if response.status_code not in self.RETRY or wait is None:
+                break
+            time.sleep(wait)
+        response.raise_for_status()             # still busy after ~50 s, or a 400/401/403: stop with the status
         data = response.json()
 
         candidate = data["candidates"][0]

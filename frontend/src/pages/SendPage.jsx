@@ -41,6 +41,7 @@ export default function SendPage() {
   // null until the user ticks or unticks someone; until then the job's HRs are ticked (see jobPicks)
   const [picked, setPicked] = useState(null)
   const [reviewing, setReviewing] = useState(false)
+  const [unusedDraft, setUnusedDraft] = useState(null)   // id of a written AI draft not saved as a template yet
   const [batch, setBatch] = useState(null)
 
   // Until the user picks, use their defaults
@@ -146,6 +147,7 @@ export default function SendPage() {
                 setTemplateId(t.id)
                 templates.refresh()
               }}
+              onReady={setUnusedDraft}
             />
           )}
           <div className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2 sm:p-5">
@@ -176,6 +178,12 @@ export default function SendPage() {
             lastSent={lastSent.data}
             allowedEmails={allowedEmails}
           />
+
+          {opening && unusedDraft && (
+            <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn-text">
+              Your AI draft isn’t used yet. Click <b>Use this draft</b> above to send it, or the template you picked goes out.
+            </p>
+          )}
 
           <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:bg-surface">
             <span className="text-[13.5px] tabular-nums">

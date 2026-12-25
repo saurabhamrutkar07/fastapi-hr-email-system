@@ -12,8 +12,9 @@ const WAITING = ['queued', 'processing']            // the statuses that mean "n
 
 // "Write this email with AI" on the Send page, for one job: asks the server's AI for a draft
 // from my active resume, waits for it, then shows it. onUse(template): the template it was saved as.
+// onReady(id | null): a written draft is on screen that hasn't been used yet (null once used or gone).
 // Hidden while an admin has switched AI off.
-export default function AiDraft({job, onUse}) {
+export default function AiDraft({job, onUse, onReady}) {
     const ai = useApi(aiApi.status)
     const [draft, setDraft] = useState(null)        // the latest answer from the server
     const [error, setError] = useState('')
@@ -32,6 +33,19 @@ export default function AiDraft({job, onUse}) {
             setAsking(false)
         }
     }
+
+    // Coming back to this job: show my last draft again instead of asking the AI for a new one.
+    // A waiting one picks up polling by itself (the effect below runs when `draft` is set).
+    // null clears the previous job's draft when only the ?job= in the URL changed.
+    useEffect(() => {
+        draftsApi.latest(job.id)
+            .then(setDraft)
+            .catch(() => {})                                            // can't read it: the button still works
+    }, [job.id])
+
+    // Tell the Send page when a written draft is on screen (it warns before "Review & send")
+    const readyId = draft?.status === 'done' ? draft.id : null
+    useEffect(() => { onReady?.(readyId) }, [readyId, onReady])
 
     // Polling: while the draft waits, ask again after POLL_MS. Every new answer changes `draft`,
     // which runs this again, so it keeps asking until the status is done or failed.
@@ -63,7 +77,7 @@ export default function AiDraft({job, onUse}) {
                 </div>
                 {!waiting && (
                     <Button variant="secondary" loading={asking} onClick={ask}>
-                        {error && draft ? 'Try again' : draft ? 'Write another' : 'Write with AI'}
+                        {draft?.status === 'done' ? 'Write another' : draft ? 'Try again' : 'Write with AI'}
                     </Button>
                 )}
             </div>
@@ -77,7 +91,7 @@ export default function AiDraft({job, onUse}) {
                 </p>
             )}
             {draft?.status === 'failed' && <Alert>{draft.error}</Alert>}
-            {draft?.status === 'done' && <DraftView key={draft.id} draft={draft} job={job} onUse={onUse} />}
+            {draft?.status === 'done' && <DraftView key={draft.id} draft={draft} job={job} onUse={(t) => { onReady?.(null); onUse(t) }} />}
         </section>
     )
     

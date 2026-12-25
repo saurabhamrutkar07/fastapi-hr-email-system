@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import httpx
 
 from app.ai.drafting import DRAFT_PIECES, DraftReply, check_draft, clean, with_marks, write
+from app.ai.providers import GeminiProvider
 from app.core.config import DAILY_DRAFT_LIMIT
 from app.database.database import AsyncSessionLocal
 from app.models.models import Company, EmailDraft, Job, User, UserResume
@@ -93,6 +94,27 @@ async def get_draft(db: AsyncSession, user: User, draft_id: int) -> dict:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Draft not found.")
     return to_dict(draft)
 
+
+async def latest_draft(db: AsyncSession, user: User, job_id: int) -> dict | None:
+    """
+    My newest draft for this job from my active resume, so the Send page shows it again
+    when I come back: no AI call, nothing counted against the daily limit. None if there's none.
+    A stuck one is left out: asking again (POST) restarts it instead of making a new one.
+    """
+    await find_job(db, job_id, user)
+    draft = await db.scalar(
+        select(EmailDraft)
+        .join(UserResume, UserResume.id == EmailDraft.resume_id)
+        .where(EmailDraft.user_id == user.id, EmailDraft.job_id == job_id,
+               UserResume.is_active == True)
+        .order_by(EmailDraft.id.desc())
+        .limit(1))
+    if draft is None:
+        return None
+    if draft.status in WAITING and (draft.locked_at or draft.created_at) < now() - STUCK:
+        return None
+    return to_dict(draft)
+
 # ---------------------------------------------------------------- the server writes it (Step 20 t8)
 
 def give_up(draft: EmailDraft, reason: str) -> None:
@@ -100,9 +122,11 @@ def give_up(draft: EmailDraft, reason: str) -> None:
 
 
 def reason(error: Exception) -> str:
-    """What the user reads when a draft failed."""
-    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429:
-        return "The AI is busy right now (free limit). Try again in a few minutes."
+    """What the user reads when a draft failed. Busy or briefly down (429/5xx): try later, no Google URL."""
+    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in GeminiProvider.RETRY:
+        return "The AI is busy right now. Try again in a few minutes."
+    if isinstance(error, httpx.TimeoutException):
+        return "The AI took too long to answer. Try again in a few minutes."
     return f"The AI couldn't write this draft: {error}"[:500]
 
 
