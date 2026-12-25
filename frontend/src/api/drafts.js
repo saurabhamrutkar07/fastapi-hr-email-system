@@ -8,4 +8,7 @@ export const draftsApi = {
 
   // { id, status: queued|processing|done|failed, subject, body (with [cN]), email (clean), problems, pieces, error }
   get: (id) => api.get(`/drafts/${id}`).then((res) => res.data),
+
+  // My newest draft for this job, or null: shown again when I come back (no AI call, no daily limit used)
+  latest: (jobId) => api.get('/drafts/latest', { params: { job_id: jobId } }).then((res) => res.data),
 }

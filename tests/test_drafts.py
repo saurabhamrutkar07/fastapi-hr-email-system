@@ -70,6 +70,7 @@ async def test_someone_elses_pending_job_or_draft_is_not_found(client, admin, us
 async def test_signed_out_people_get_nothing(client):
     assert (await client.post("/drafts", json={"job_id": 1})).status_code == 403    # no token: 403, like the other routes
     assert (await client.get("/drafts/1")).status_code == 403
+    assert (await client.get("/drafts/latest?job_id=1")).status_code == 403
 
 
 # ------------------------------------------------------------------ helpers for the writer tests
@@ -180,6 +181,21 @@ async def test_a_busy_gemini_fails_it_with_a_try_later_message(client, admin, us
     assert draft.body is None                                   # nothing half-saved
 
 
+@pytest.mark.parametrize("error, shown", [
+    (httpx.HTTPStatusError("503 for url https://generativelanguage.googleapis.com/x",
+                           request=httpx.Request("POST", "https://x"), response=httpx.Response(503)),
+     "The AI is busy right now. Try again in a few minutes."),
+    (httpx.ReadTimeout("timed out"), "The AI took too long to answer. Try again in a few minutes."),
+])
+async def test_google_down_or_slow_shows_a_plain_message_not_its_url(client, admin, user, ai, error, shown):
+    _, draft_id = await queued_draft(client, admin, user)
+    ai.error = error
+    await write_in_background(draft_id)
+    draft = await stored(draft_id)
+    assert draft.status == "failed" and draft.error == shown
+    assert "googleapis" not in draft.error
+
+
 async def test_a_finished_draft_is_never_written_again(client, admin, user, ai):
     _, draft_id = await queued_draft(client, admin, user)
     await write_in_background(draft_id)
@@ -225,3 +241,72 @@ async def test_asking_again_restarts_a_stuck_draft_but_not_a_fresh_one(client, a
         await session.commit()
     assert (await ask(client, user, job_id)).json()["id"] == draft_id
     assert started == [draft_id, draft_id]                      # started again
+
+
+# ------------------------------------------------------------------ GET /drafts/latest (C9b)
+from sqlalchemy import func, select, update  # noqa: E402
+
+from app.models.models import UserResume  # noqa: E402
+
+
+async def latest(client, who, job_id):
+    return await client.get(f"/drafts/latest?job_id={job_id}", headers=headers_for(who))
+
+
+async def set_draft(draft_id, **fields):
+    async with AsyncSessionLocal() as session:
+        await session.execute(update(EmailDraft).where(EmailDraft.id == draft_id).values(**fields))
+        await session.commit()
+
+
+async def drafts_made() -> int:
+    async with AsyncSessionLocal() as session:
+        return await session.scalar(select(func.count()).select_from(EmailDraft))
+
+
+async def test_latest_is_null_before_any_draft(client, admin, user):
+    job_id, _, _ = await setup(client, admin, user)
+    r = await latest(client, user, job_id)
+    assert r.status_code == 200, r.text                         # not 422: /latest is matched before /{draft_id}
+    assert r.json() is None
+
+
+async def test_coming_back_shows_the_newest_draft_without_making_one(client, admin, user):
+    job_id, _, _ = await setup(client, admin, user)
+    first = (await ask(client, user, job_id)).json()
+    await set_draft(first["id"], status="done")
+    second = (await ask(client, user, job_id)).json()           # "Write another"
+    await set_draft(second["id"], status="done")
+    before = await drafts_made()
+
+    r = await latest(client, user, job_id)
+    assert r.json()["id"] == second["id"] and r.json()["status"] == "done"
+    assert await drafts_made() == before                        # reading it back asks the AI for nothing
+
+
+async def test_latest_shows_only_my_own_drafts(client, admin, user, other_user):
+    job_id, _, _ = await setup(client, admin, user)
+    await ask(client, user, job_id)
+    assert (await latest(client, other_user, job_id)).json() is None
+
+    pending = await add_job(client, other_user, title="Data Engineer")   # a job they can't see: 404
+    assert (await latest(client, user, pending["id"])).status_code == 404
+
+
+async def test_a_stuck_draft_is_left_out(client, admin, user):
+    job_id, _, _ = await setup(client, admin, user)
+    draft = (await ask(client, user, job_id)).json()
+    assert (await latest(client, user, job_id)).json()["id"] == draft["id"]     # fresh: shown, the page keeps polling
+
+    await set_draft(draft["id"], status="processing", locked_at=datetime.now(timezone.utc) - timedelta(minutes=5))
+    assert (await latest(client, user, job_id)).json() is None                  # stuck: the button restarts it
+
+
+async def test_a_draft_from_an_old_resume_is_left_out(client, admin, user):
+    job_id, _, _ = await setup(client, admin, user)
+    draft = (await ask(client, user, job_id)).json()
+    await set_draft(draft["id"], status="done")
+    async with AsyncSessionLocal() as session:                  # the user made another resume active
+        await session.execute(update(UserResume).where(UserResume.user_id == user.id).values(is_active=False))
+        await session.commit()
+    assert (await latest(client, user, job_id)).json() is None
