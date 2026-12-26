@@ -287,6 +287,11 @@ class Job(Base):
     # vectors from different models are never compared
     embedding = Column(Vector(1024), nullable=True)
     embedding_model = Column(String(100), nullable=True)
+    # Skills the AI found in the JD (Step 21), checked against the JD text by the code:
+    # {"required": ["Python", "Spark"], "bonus": ["Kubernetes"]}. NULL = not read yet:
+    # the match score then uses the plain skill list (app/ai/skills.py).
+    skills = Column(JSONB, nullable=True)
+    skills_model = Column(String(100), nullable=True)
 
     status = Column(String(20), nullable=False, default="pending", server_default="pending", index=True)
 

@@ -103,3 +103,4 @@ class JobMatch(BaseModel):
     wanted: int                 # how many required skills the JD names
     bonus_matched: list[str]    # "Nice to have" skills I have
     bonus_missing: list[str]
+    source: Literal["ai", "list"]   # ai: the job's skills read by the AI (Step 21); list: the plain list, until then

@@ -25,7 +25,7 @@ from app.core.security import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import User
 from app.schemas.jobs import JobMatch, JobRequest, JobResponse, MyStatusRequest, RejectRequest, SimilarJob
-from app.services import embedding_service, job_service, match_service
+from app.services import embedding_service, job_service, match_service, skills_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -54,6 +54,7 @@ async def add_job(payload: JobRequest, background: BackgroundTasks, current_user
                   db: AsyncSession = Depends(get_db)):
     job = await job_service.create_job(db, payload, current_user)
     background.add_task(embedding_service.embed_missing_quietly)     # its vectors, after the response (Step 20 t8)
+    background.add_task(skills_service.read_missing_skills_quietly)  # its skills, after the response (Step 21)
     return job
 
 
@@ -62,6 +63,7 @@ async def edit_job(job_id: int, payload: JobRequest, background: BackgroundTasks
                    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     job = await job_service.update_job(db, job_id, payload, current_user)
     background.add_task(embedding_service.embed_missing_quietly)     # a new JD clears its vectors; make new ones
+    background.add_task(skills_service.read_missing_skills_quietly)  # and its skills; read them again
     return job
 
 

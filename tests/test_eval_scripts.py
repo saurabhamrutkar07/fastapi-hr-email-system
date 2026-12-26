@@ -24,16 +24,40 @@ drafts_eval = load("eval_drafts")
 
 # ---------------------------------------------------------------- eval_skills
 def test_a_skill_missing_from_the_list_and_one_written_another_way_are_told_apart():
-    result = skills_eval.score("Python, postgres, Spark and HTML5", {"Python", "PostgreSQL", "Spark", "HTML"})
+    result = skills_eval.score("Python, postgres, Spark and Go", {"Python", "PostgreSQL", "Spark", "Golang"})
     assert result["found"] == {"Python", "PostgreSQL"}          # "postgres" is another name the list knows
     assert result["missed_new"] == {"Spark"}                    # the list has no Spark
-    assert result["missed_written"] == {"HTML"}                 # the list has HTML, but "HTML5" isn't a whole word match
+    assert result["missed_written"] == {"Golang"}               # the list has Golang, but "Go" is left out on purpose
     assert result["extra"] == set()
+
+
+def test_a_version_right_after_a_skill_still_counts():
+    assert skills_eval.score("HTML5, CSS3 and Python3", {"HTML", "CSS", "Python"})["found"] == {"HTML", "CSS", "Python"}
 
 
 def test_a_skill_found_that_the_jd_doesnt_ask_for_is_extra():
     result = skills_eval.score("CI/CD with GitHub Actions", {"CI/CD", "GitHub Actions"})
     assert result["extra"] == {"Git"}                           # "github" is one of Git's other names
+
+
+def test_names_are_compared_in_any_case():
+    result = skills_eval.score("", {"PySpark", "Airflow"}, found={"pyspark", "dbt"})    # found as the AI wrote it
+    assert result["missed_new"] == {"Airflow"} and result["extra"] == {"dbt"}
+
+
+def test_ai_mode_scores_what_the_ai_found_after_the_check(monkeypatch, capsys):
+    import app.ai.skill_extraction as extraction
+
+    def fake_read(title, jd, provider=None):                     # no Gemini call: every real skill, plus one extra
+        real = next(j["skills"] for j in jds if j["text"] == jd)
+        return {"skills": {"required": real[:-1], "bonus": [real[-1], "Agile"]}, "model": "fake"}
+
+    jds = json.loads((ROOT / "evals" / "skills.json").read_text(encoding="utf-8"))["jds"]
+    monkeypatch.setattr(extraction, "read_skills", fake_read)
+    monkeypatch.setattr(skills_eval, "PAUSE", 0)
+    skills_eval.main(ai=True)
+    out = capsys.readouterr().out
+    assert "Reading with the AI" in out and "Missed 0/127 real skills (0%), 10 extra" in out
 
 
 def test_the_skills_data_is_well_formed():

@@ -27,7 +27,7 @@ from app.models.models import User
 from app.schemas.extractions import (AiStatus, ApprovalResult, ExtractionDetail, ExtractionResponse,
                                      ExtractionStatus, ResultEdit, ReviewPreview)
 from app.schemas.jobs import RejectRequest
-from app.services import consent_service, embedding_service, extraction_service
+from app.services import consent_service, embedding_service, extraction_service, skills_service
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -96,6 +96,7 @@ async def approve(extraction_id: int, background: BackgroundTasks, admin: User =
                   db: AsyncSession = Depends(get_db)):
     result = await extraction_service.approve(db, extraction_id, admin)
     background.add_task(embedding_service.embed_missing_quietly)     # vectors for the jobs it added (Step 20 t8)
+    background.add_task(skills_service.read_missing_skills_quietly)  # and their skills (Step 21)
     return result
 
 

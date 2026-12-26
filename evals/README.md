@@ -5,7 +5,7 @@ so it can live in git. Real samples stay outside the repo (`Desktop\ai-samples`)
 
 | Script | Measures | Data | AI calls |
 |---|---|---|---|
-| `scripts/eval_skills.py` | How many real skills the rule-based skill list (`app/ai/skills.py`) misses | `skills.json`: 10 JDs, 127 labelled skills | none |
+| `scripts/eval_skills.py` | How many real skills the skill finder misses: the plain list, or `--ai` (skill extraction) | `skills.json`: 10 JDs, 127 labelled skills | none; `--ai`: 10 Gemini |
 | `scripts/eval_drafts.py` | How safe and grounded the AI email drafts are | `drafts.json`: 5 jobs + resume pieces | 5 Gemini + ~5 Voyage |
 | `scripts/eval_extract.py` (Step 17) | The screenshot/text extractor, field by field | real samples, kept outside the repo | 1 vision call per sample |
 
@@ -14,7 +14,8 @@ Tests for the scripts themselves: `tests/test_eval_scripts.py`, `tests/test_eval
 ## How to run
 
 ```powershell
-python scripts/eval_skills.py                 # instant, free
+python scripts/eval_skills.py                 # the plain list: instant, free
+python scripts/eval_skills.py --ai            # the AI + the code's check: 10 Gemini calls (key as below)
 
 $env:GEMINI_API_KEY = "..."                   # this terminal only, never in a file
 $env:VOYAGE_API_KEY = "..."
@@ -63,8 +64,38 @@ A made-up "5 million" next to a resume that said "p95" was not caught, and a tru
 Fixed: no digit is allowed right before or after a number (tests in `tests/test_drafting.py`).
 A number glued to its unit (`800ms`) is now not checked at all: no check is better than a false alarm.
 
+### Skill extraction (`eval_skills.py --ai`, Step 21)
+
+The AI reads each job's skills once (`app/ai/skill_extraction.py`); the code keeps only
+skills written in the JD, gives known ones the list's name, and adds what the list finds.
+
+| Finder | Missed | Extra |
+|---|---|---|
+| Plain list | 58/127 (46%) | 2 |
+| AI, prompt v1 | 21/127 (17%) | 17 |
+| AI, prompt v2 + the list's skills added | 4/127 (3%) | 5 |
+| **Final: + a version after a name counts** | **2/127 (2%)** | **7** |
+
+- v1's misses were mostly names: "Apache Spark", "Core Java", "Selenium WebDriver", "HTML5"
+  were saved as written, so a resume saying "Spark" would have shown Spark as missing.
+  It also skipped practices (REST APIs, CI/CD, unit testing, ML, RAG), which the list catches.
+- v2: the prompt asks for the shortest common name without a version, cloud services with
+  their cloud, and counts practices; the list's skills are added to what the AI found;
+  "Go" is saved as the list's Golang, so the word "go" in a resume never matches it.
+- v2's 4 misses: HTML and CSS (the JD wrote "HTML5, CSS3" and the check didn't accept that),
+  "AWS Lambda" (the JD wrote "AWS (Lambda, SQS)"), and "Hugging Face" (saved as "Hugging Face
+  Transformers"). Extras are close to right: Redux Toolkit, vector databases, Git (from GitHub
+  Actions), SQL (from SQL Server).
+- Then a version right after a name counts ("HTML5" has HTML, "Python3" has Python;
+  "JavaScript" still has no Java). That also helps the plain list (now 56/127, 44%) and
+  finding skills in a resume. Tests: `tests/test_skills.py`.
+- **Final run (2026-12-26): 2/127 missed (2%), 8 of 10 JDs with nothing missed.** The 2 left are
+  "AWS Lambda" and "Hugging Face" (written another way). The 7 extras are real sub-skills
+  (IAM, VPC, Google Play, Hugging Face Transformers, vector databases) or close (Git from
+  GitHub Actions, SQL from SQL Server); nothing made up, no "Go" or "Agile".
+
 ## Limits
 
 - 5 draft cases and 10 JDs are small: these numbers show direction, not precision.
-- `made_up_skills` only knows the skills in `app/ai/skills.py` (which misses 46%). After AI skill extraction it should use the new skill finder.
+- `made_up_skills` in `eval_drafts.py` still uses the plain list; it could use the AI's skills (one more Gemini call per case).
 - Gemini gives a different draft each run; run `eval_drafts.py` again before trusting a change.

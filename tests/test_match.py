@@ -22,7 +22,7 @@ async def test_my_resume_is_matched_against_the_jds_skills(client, admin, user):
     r = await match(client, user, job["id"])
     assert r.status_code == 200, r.text
     assert r.json() == {"level": "strong", "matched": ["FastAPI", "PostgreSQL", "Python"], "missing": ["Docker"],
-                        "wanted": 4, "bonus_matched": [], "bonus_missing": ["RAG", "Redis"]}
+                        "wanted": 4, "bonus_matched": [], "bonus_missing": ["RAG", "Redis"], "source": "list"}
 
 
 async def test_each_person_is_matched_with_their_own_resume(client, admin, user, other_user):
@@ -55,3 +55,14 @@ async def test_someone_elses_pending_job_is_not_found(client, user, other_user):
 
 async def test_signed_out_people_get_nothing(client):
     assert (await client.get("/jobs/1/match")).status_code == 403
+
+
+async def test_once_the_ai_has_read_the_job_the_match_uses_its_skills(client, admin, user):
+    from tests.test_job_skills import set_skills
+    await upload_resume(client, user)                            # SKILLS: Python, FastAPI, PostgreSQL
+    job = await add_job(client, admin, description=BACKEND_JD)
+    await set_skills(job["id"], {"required": ["Python", "FastAPI", "Airflow"], "bonus": ["Redis"]})
+    r = await match(client, user, job["id"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"level": "medium", "matched": ["FastAPI", "Python"], "missing": ["Airflow"],
+                        "wanted": 3, "bonus_matched": [], "bonus_missing": ["Redis"], "source": "ai"}
