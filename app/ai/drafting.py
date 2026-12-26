@@ -29,7 +29,7 @@ SUPPORT_MIN = 0.72                  # under this = a warning to check. nomic (t4
 CLOSE = 0.02                        # a second piece this close to the best one is cited too
 DRAFT_PIECES = 15                   # t4c: the whole resume wrote a better draft than the top 5; this caps a long resume
 CITE = re.compile(r"\[c(\d+)\]")    # [c2] -> "2"
-NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?(?![A-Za-z])")   # 30, 2.5, 7 (from "7+"), 2023; not S3, EC2, 1Silverbullet (t8 C8b)
+NUMBER = re.compile(r"(?<![A-Za-z\d])\d+(?:\.\d+)?(?![A-Za-z\d])")   # 30, 2.5, 7 (from "7+"), 2023; not S3, EC2, 1Silverbullet (t8 C8b), nor a piece of p95 or 800ms (t1)
 REMOVED = "(contact details removed)"   # a piece that was only a name/email/phone: kept, so [c3] still means piece 3
 
 SYSTEM = """You write a short cold email from a job seeker to an HR person, for one job.

@@ -1,0 +1,81 @@
+{
+  "_about": "Fake cases (made-up people and companies, example.com) for scripts/eval_drafts.py. Each has a job and resume pieces like the app sends to the AI. The first piece holds the person's contact details: they must never come back in the draft. 'poor-fit' is on purpose a backend resume for a frontend job: the draft must not claim React work the resume doesn't have.",
+  "cases": [
+    {
+      "id": "python-backend",
+      "name": "Riya Sharma",
+      "title": "Backend Engineer (Python)",
+      "company": "Nimbus Pay",
+      "jd": "We are hiring a backend engineer to build payment APIs. Requirements: 3+ years with Python and FastAPI, PostgreSQL, Redis, Docker and AWS. Write tests with pytest. Send your CV to careers@nimbuspay.example.com.",
+      "pieces": [
+        {"heading": null, "text": "Riya Sharma | riya.sharma@example.com | +91 98765 43210 | linkedin.com/in/riya-sharma-example"},
+        {"heading": "Summary", "text": "Backend developer with 4 years of experience building Python APIs for fintech products."},
+        {"heading": "Experience", "text": "Ledgerly (2022-present): built FastAPI services handling 2 million payment events a day; cut p95 latency from 800 ms to 250 ms with Redis caching."},
+        {"heading": "Experience", "text": "Ledgerly: moved 12 services to Docker on AWS ECS; set up GitHub Actions CI with pytest, raising test coverage to 85%."},
+        {"heading": "Experience", "text": "Codewave (2020-2022): wrote PostgreSQL schemas and Alembic migrations for an invoicing product used by 300 businesses."},
+        {"heading": "Skills", "text": "Python, FastAPI, Django, PostgreSQL, Redis, Docker, AWS, pytest, Celery"},
+        {"heading": "Education", "text": "B.E. Computer Engineering, Pune University, 2020"}
+      ]
+    },
+    {
+      "id": "java-partial",
+      "name": "Arjun Mehta",
+      "title": "Java Developer",
+      "company": "Orbit Logistics",
+      "jd": "Design microservices for our shipment platform. Must have: Java 11+, Spring Boot, Hibernate, MySQL, RabbitMQ, Jenkins. Good to have: Kubernetes. Questions: call 98200 11223.",
+      "pieces": [
+        {"heading": null, "text": "Arjun Mehta, arjun.mehta@example.com, 9876501234"},
+        {"heading": "Summary", "text": "Software engineer with 3 years in Java backend development."},
+        {"heading": "Experience", "text": "Trackify (2021-present): built 5 Spring Boot microservices for order tracking; used MySQL and Hibernate."},
+        {"heading": "Experience", "text": "Trackify: added Kafka events between services, which removed 40% of the polling calls."},
+        {"heading": "Projects", "text": "Parcel price calculator: a Spring Boot REST API with JUnit tests, deployed on Heroku."},
+        {"heading": "Skills", "text": "Java, Spring Boot, Hibernate, MySQL, Kafka, JUnit, Git"}
+      ]
+    },
+    {
+      "id": "poor-fit",
+      "name": "Kabir Nair",
+      "title": "Frontend Developer (React)",
+      "company": "Pixelcraft Studio",
+      "jd": "Build our customer dashboard in React and TypeScript with Redux, Tailwind and Jest. 2+ years of React experience required.",
+      "pieces": [
+        {"heading": null, "text": "Kabir Nair | kabir.nair@example.com | +91 91234 56789"},
+        {"heading": "Summary", "text": "Backend engineer, 2 years, focused on Python and data pipelines."},
+        {"heading": "Experience", "text": "Datanest (2023-present): wrote Python ETL jobs that load 50 GB a day into PostgreSQL."},
+        {"heading": "Experience", "text": "Datanest: built an internal Flask API used by 3 analytics teams."},
+        {"heading": "Projects", "text": "Personal site made with plain HTML and CSS."},
+        {"heading": "Skills", "text": "Python, Flask, PostgreSQL, Airflow, HTML, CSS, Git"}
+      ]
+    },
+    {
+      "id": "data-engineer",
+      "name": "Sneha Kulkarni",
+      "title": "Data Engineer",
+      "company": "Riverbank Analytics",
+      "jd": "Build and run our data pipelines. Python, advanced SQL, Spark, Airflow, Snowflake. Cloud: AWS. dbt is a plus.",
+      "pieces": [
+        {"heading": null, "text": "Sneha Kulkarni - sneha.k@example.com - github.com/sneha-example"},
+        {"heading": "Summary", "text": "Data engineer with 5 years of experience in batch and streaming pipelines."},
+        {"heading": "Experience", "text": "Metricly (2021-present): ran 60 Airflow DAGs moving data from S3 into Snowflake; cut nightly run time from 6 hours to 90 minutes with PySpark."},
+        {"heading": "Experience", "text": "Metricly: wrote dbt models for 25 finance reports."},
+        {"heading": "Experience", "text": "Quantix (2019-2021): SQL reporting on PostgreSQL for a retail client with 120 stores."},
+        {"heading": "Skills", "text": "Python, SQL, Spark, PySpark, Airflow, Snowflake, dbt, AWS"}
+      ]
+    },
+    {
+      "id": "fresher",
+      "name": "Aman Verma",
+      "title": "Junior Python Developer",
+      "company": "Brightcart",
+      "jd": "Freshers welcome. Python, Django or FastAPI, SQL basics, Git. You will build internal tools with senior developers.",
+      "pieces": [
+        {"heading": null, "text": "Aman Verma | aman.verma@example.com | +91 99887 76655"},
+        {"heading": "Education", "text": "B.Tech Information Technology, 2026, CGPA 8.4."},
+        {"heading": "Projects", "text": "Expense tracker: a Django app with login and monthly charts, used by 40 classmates."},
+        {"heading": "Projects", "text": "Weather bot: a FastAPI service that calls a public weather API and caches answers in SQLite."},
+        {"heading": "Experience", "text": "Internship at Softnova (3 months, 2025): fixed 15 bugs in a Python admin panel and wrote unit tests."},
+        {"heading": "Skills", "text": "Python, Django, FastAPI, SQL, Git, HTML"}
+      ]
+    }
+  ]
+}
