@@ -248,6 +248,25 @@ async def test_the_server_adds_its_own_warnings(client, user):
     assert "name 'Leena Popli' is not in the text, check it" in warnings  # the grounding check, from the pasted text
 
 
+async def test_a_text_pdfs_emails_are_checked_against_its_text(client, user):
+    """Step 21 t8: the worker sends a text PDF's text, so the server checks every email is in it."""
+    token = await make_worker()
+    job_id = await add_upload(user, text=None, file_keys=["k/1.pdf"], file_names=["jd.pdf"])
+    await claim(client, token)
+    wrong = {**GOOD, "contacts": [{**GOOD["contacts"][0], "email": "priya@zohoo.com"}]}
+    await client.post(f"/worker/jobs/{job_id}/result", headers=as_worker(token),
+                      json=result_body(json.dumps(wrong), source_kind="pdf-text", source_text=POST))
+    assert (await upload_row(job_id)).warnings == ["email 'priya@zohoo.com' is not in the text, check it"]
+
+
+async def test_an_older_worker_without_the_pdf_text_still_works(client, user):
+    token = await make_worker()
+    job_id = await add_upload(user, text=None, file_keys=["k/1.pdf"], file_names=["jd.pdf"])
+    await claim(client, token)
+    r = await client.post(f"/worker/jobs/{job_id}/result", headers=as_worker(token), json=result_body(source_kind="pdf-text"))
+    assert r.status_code == 200 and (await upload_row(job_id)).status == "done"
+
+
 async def test_an_answer_in_the_wrong_shape_counts_as_a_failed_try(client, user):
     token = await make_worker()
     job_id = await add_upload(user)
@@ -354,6 +373,7 @@ def worker(monkeypatch):
 class FakeResult:
     raw, model, prompt_version, source_kind = '{"company": null}', "qwen2.5vl:7b", "extract-v3", "text"
     tokens_in, tokens_out, seconds = 100, 50, 12.0
+    text = None
 
 
 def test_the_worker_needs_its_token(monkeypatch):
@@ -406,7 +426,19 @@ def test_a_text_upload_is_read_and_the_result_sent(worker):
     assert seen[0].kind == "text" and seen[0].text == POST
     [(_, job_id, payload)] = server.called("result")
     assert job_id == 7 and payload == {"raw": FakeResult.raw, "model": "qwen2.5vl:7b", "prompt_version": "extract-v3",
-                                       "source_kind": "text", "tokens_in": 100, "tokens_out": 50, "seconds": 12.0}
+                                       "source_kind": "text", "tokens_in": 100, "tokens_out": 50, "seconds": 12.0,
+                                       "source_text": None}       # pasted text: the server has it already
+
+
+def test_a_text_pdfs_text_goes_with_the_result(worker, monkeypatch):
+    class PdfResult(FakeResult):
+        source_kind, text = "pdf-text", "Mail Priya at priya@zoho.com"
+
+    monkeypatch.setattr(script, "from_files", lambda files: files)
+    server = FakeServer(jobs=[{"id": 9, "text": None, "files": [{"name": "jd.pdf", "url": "https://s3/jd"}]}])
+    worker(server, rounds=1, ai=lambda source: PdfResult())
+    [(_, _, payload)] = server.called("result")
+    assert payload["source_kind"] == "pdf-text" and payload["source_text"] == "Mail Priya at priya@zoho.com"
 
 
 def test_files_are_downloaded_from_their_links(worker, monkeypatch):

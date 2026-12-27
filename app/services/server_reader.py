@@ -8,7 +8,9 @@ is then "done" in about 5 seconds instead of minutes.
 
 VISION_PROVIDER "ollama" (the default, and on the laptop): this does nothing and
 the laptop worker reads uploads, as before. The server's .env sets "gemini".
-The AI switch off: nothing is read; the uploads wait until the next upload after it's on.
+The AI switch off: nothing is read; turning it on again reads what waited.
+The app starting (after a deploy or a restart) also reads what waited, so an upload
+queued while the server was down doesn't wait for the next upload.
 """
 import asyncio
 from types import SimpleNamespace
@@ -27,8 +29,14 @@ from app.models.models import ExtractionJob
 from app.schemas.worker import WorkerResult
 from app.services import worker_service
 from app.services.settings_service import ai_enabled
+from common.Logger import Logger
+
+logger = Logger.get_logger()
 
 SERVER = SimpleNamespace(name="server")     # stands in for a worker token: the queue only needs a name
+
+
+SOMETHING_WRONG = "Something went wrong on our side while reading it. Upload it again in a few minutes."
 
 
 def reads_on_server() -> bool:
@@ -68,8 +76,14 @@ async def read_waiting_uploads() -> None:
                 # The same checks as the laptop worker's result (lengths, allowed source kinds)
                 payload = WorkerResult(raw=result.raw, model=result.model, prompt_version=result.prompt_version,
                                        source_kind=result.source_kind, tokens_in=result.tokens_in,
-                                       tokens_out=result.tokens_out, seconds=result.seconds)
+                                       tokens_out=result.tokens_out, seconds=result.seconds,
+                                       source_text=result.text if result.source_kind == "pdf-text" else None)
             except (ValueError, ValidationError, httpx.HTTPError, BotoCoreError, ClientError) as error:
                 await worker_service.fail(db, job.id, SERVER, reason(error))              # back in the queue, or failed after 3 tries
+                continue
+            except Exception:                                                   # anything else: never leave it stuck
+                logger.exception(f"Reading upload #{claimed['id']} on the server failed")
+                await db.rollback()                                             # the session may be broken; job is expired now
+                await worker_service.fail(db, claimed["id"], SERVER, SOMETHING_WRONG)
                 continue
             await worker_service.save_result(db, job.id, SERVER, payload)

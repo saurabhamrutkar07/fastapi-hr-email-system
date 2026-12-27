@@ -32,6 +32,7 @@ class Result:
     tokens_in: int
     tokens_out: int
     seconds: float
+    text: Optional[str] = None     # the text that was read (pasted, or from a PDF), for the server's own check
 
 
 def describe(source: Source) -> str:
@@ -70,7 +71,7 @@ def extract(source: Source, provider: Optional[VisionProvider] = None) -> Result
 
     return Result(extraction=extraction, warnings=warnings, raw=reply.raw, model=reply.model,
                   prompt_version=PROMPT_VERSION, source_kind=source.kind,
-                  tokens_in=reply.tokens_in, tokens_out=reply.tokens_out, seconds=seconds)
+                  tokens_in=reply.tokens_in, tokens_out=reply.tokens_out, seconds=seconds, text=source.text)
 
 
 def save_run(result: Result, given: Union[list[str], str], folder: Path = Path("ai-runs")) -> Path:

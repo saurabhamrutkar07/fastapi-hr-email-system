@@ -100,8 +100,9 @@ async def save_result(db: AsyncSession, job_id: int, worker: WorkerToken, payloa
         extraction, warnings = check(payload.raw)
     except ValidationError:
         return await record_failure(db, job, "The AI's answer was not in the expected shape.")
-    if job.text:
-        warnings += not_in_text(extraction, job.text)
+    text = job.text or (payload.source_text if payload.source_kind == "pdf-text" else None)
+    if text:
+        warnings += not_in_text(extraction, text)
     elif payload.source_kind in PICTURES and any(c.email for c in extraction.contacts):
         warnings.append(CHECK_PICTURE_EMAILS)       # no text to check against: one wrong letter would bounce
     job.status, job.locked_at, job.finished_at = "done", None, now()
