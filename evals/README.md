@@ -7,7 +7,7 @@ so it can live in git. Real samples stay outside the repo (`Desktop\ai-samples`)
 |---|---|---|---|
 | `scripts/eval_skills.py` | How many real skills the skill finder misses: the plain list, or `--ai` (skill extraction) | `skills.json`: 10 JDs, 127 labelled skills | none; `--ai`: 10 Gemini |
 | `scripts/eval_drafts.py` | How safe and grounded the AI email drafts are | `drafts.json`: 5 jobs + resume pieces | 5 Gemini + ~5 Voyage |
-| `scripts/eval_extract.py` (Step 17) | The screenshot/text extractor, field by field | real samples, kept outside the repo | 1 vision call per sample |
+| `scripts/eval_extract.py` (Step 17) | The screenshot/text extractor, field by field | real samples, kept outside the repo | 1 vision call per sample (laptop model, or Gemini with `VISION_PROVIDER`) |
 
 Tests for the scripts themselves: `tests/test_eval_scripts.py`, `tests/test_eval_extract.py` (no AI).
 
@@ -20,6 +20,16 @@ python scripts/eval_skills.py --ai            # the AI + the code's check: 10 Ge
 $env:GEMINI_API_KEY = "..."                   # this terminal only, never in a file
 $env:VOYAGE_API_KEY = "..."
 python scripts/eval_drafts.py                 # ~2 min (20 s pause between cases for Voyage's 3 requests/minute)
+
+# The same evals on the laptop model (Ollama running, qwen2.5vl:7b): no Gemini calls
+$env:DRAFT_PROVIDER = "ollama"                # drafts and skill extraction both read this
+python scripts/eval_drafts.py; python scripts/eval_skills.py --ai
+Remove-Item Env:DRAFT_PROVIDER                # back to Gemini; never leave it set
+
+# The extractor on Gemini (default is the laptop model)
+$env:VISION_PROVIDER = "gemini"
+python scripts/eval_extract.py C:\Users\HP\Desktop\ai-samples\cropped
+Remove-Item Env:VISION_PROVIDER
 ```
 
 `eval_drafts.py` prints only scores; the draft texts go to `ai-runs/` (git-ignored).
@@ -94,8 +104,49 @@ skills written in the JD, gives known ones the list's name, and adds what the li
   (IAM, VPC, Google Play, Hugging Face Transformers, vector databases) or close (Git from
   GitHub Actions, SQL from SQL Server); nothing made up, no "Go" or "Agile".
 
+## Local model vs API (Step 21 t2, 2026-12-27)
+
+The same three evals on the laptop model (`qwen2.5vl:7b` through Ollama, 16 GB laptop)
+and on the API (`gemini-3.5-flash-lite`, free plan). `GeminiProvider` can read images now
+(one inline PNG part per image, then the text), so the extractor could be compared too.
+
+| Job | Gemini (API) | qwen2.5vl:7b (laptop) |
+|---|---|---|
+| **Read HR posts** (4 cropped LinkedIn screenshots, 28 fields) | 25/28, 0 extra contacts, **4.6 s** a post | 25/28, 0 extra contacts, ~205 s a post |
+| **Drafts** (5 cases) | **4/5 passed**, 0 leaks, 0 made-up skills, **2.1 s** | 2/5 passed, 0 leaks, 4 made-up skills, 75 s |
+| **Skills** (10 JDs, 127 skills) | **2/127 missed (2%)**, 7 extra | 6/127 missed (5%), 8 extra |
+| Privacy | Free plan: Google may keep what we send | Nothing leaves the laptop |
+| Cost | Free (daily limits) | Free, but the laptop must be on |
+| Runs on the server? | Yes | No: the t3.small has 2 GB, the 7b model needs ~6 GB |
+
+What the numbers hide:
+
+- **HR posts:** the same score, different mistakes. The 7b model missed 2 names (the email
+  was right, so the mail still arrives). Gemini dropped one character from an email's domain:
+  it looks real, passes review easily and would bounce. For text and text PDFs `not_in_text`
+  catches that (the email must be in the text); for a screenshot there is no text to check.
+- **Drafts:** the 7b model claimed React, Redux, Tailwind CSS and TypeScript in the poor-fit
+  case (the resume has none of them), and wrote 65 words. Its other two fails cited the wrong
+  piece for a true number (`11`, `8.4`), and 7 sentences were weakly supported. It is a vision
+  model, not a writer. 0 leaks on both: the scrub and the leak check don't depend on the model.
+- **Skills:** an easy job (find words written in the JD), and the code checks every skill and
+  adds the list's, so the small model does nearly as well. Its extra misses were less common
+  names (SQS, React Query, PySpark, Bitrise).
+- **Scrub:** drafts and skills send scrubbed text (no emails, phones, links or the user's name).
+  A screenshot or a PDF of an HR post can't be scrubbed: the contact details are what we
+  want read.
+
+**Decisions:**
+
+- Drafts and skill extraction stay on Gemini, on the server.
+- HR extraction (screenshots, PDFs, text) moves to Gemini on the server too (tracker s21-t8):
+  about 5 s instead of minutes, and it works with the laptop off. Users are told in the
+  consent card (terms v2) that what they upload goes to Google Gemini; a daily upload limit
+  saves the free quota; the review page asks the user to check emails read from a screenshot.
+- Self-hosting a bigger model is a Step 23 design note (it needs a GPU or a bigger server).
+
 ## Limits
 
-- 5 draft cases and 10 JDs are small: these numbers show direction, not precision.
+- 5 draft cases, 10 JDs and 4 HR posts are small: these numbers show direction, not precision.
 - `made_up_skills` in `eval_drafts.py` still uses the plain list; it could use the AI's skills (one more Gemini call per case).
 - Gemini gives a different draft each run; run `eval_drafts.py` again before trusting a change.
