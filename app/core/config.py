@@ -118,8 +118,9 @@ if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET or not GOOGLE_REDIRECT_URI:
 # -----------------------------------------------------------------------------
 # AI extractor (reads HR contacts and jobs from screenshots, text and PDFs)
 # -----------------------------------------------------------------------------
-# Which model does the reading. "ollama" = a local model on the laptop.
-# A cloud provider for the server is added later as one new class in app/ai/providers.py.
+# Which model does the reading. "ollama" (the default) = a local model, run by the
+# laptop worker. "gemini" = the server reads each upload right away (Step 21 t8);
+# the server's .env sets it. Uploads can't be scrubbed: the consent card says so.
 VISION_PROVIDER = os.getenv("VISION_PROVIDER", "ollama")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 # 7b, measured on 9 real posts: 91% of fields right and every email read correctly,

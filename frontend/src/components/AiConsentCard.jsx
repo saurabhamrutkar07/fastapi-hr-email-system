@@ -10,7 +10,7 @@ export function AiTerms() {
   return (
     <ul className="list-disc space-y-1 pl-5 text-[13.5px] text-muted">
       <li>Your resume text and job descriptions go to <b>Google Gemini</b> (to write drafts) and <b>Voyage AI</b> (to find the parts that fit a job). Emails, phone numbers, links and your name are removed first.</li>
-      <li>Screenshots you upload are read by ColdReach’s own AI model.</li>
+      <li>What you share in AI Upload (screenshots, PDFs or text) goes to <b>Google Gemini</b> to read the HR’s and the job’s details. Contact details in it are not removed: they are what the AI reads.</li>
       <li>These are free AI plans: the companies may keep what they receive to improve their services.</li>
       <li>You can turn this off any time in Settings. We stop at once and delete the AI data made from your resume; text already sent can’t be called back.</li>
       <li>Without it, everything else still works: resumes, adding HR details yourself, templates, sending and match scores.</li>

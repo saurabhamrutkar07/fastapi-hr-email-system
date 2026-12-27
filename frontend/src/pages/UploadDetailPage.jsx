@@ -137,7 +137,7 @@ function UploadDetail({ initial }) {
 
       {data.warnings.length > 0 && (
         <Alert tone="info">
-          The server fixed some of the AI’s answer; check these:
+          Please check these:
           <ul className="mt-1 list-disc pl-5">
             {data.warnings.map((warning) => <li key={warning}>{warning}</li>)}
           </ul>

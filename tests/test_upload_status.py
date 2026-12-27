@@ -124,7 +124,7 @@ async def test_a_refused_upload_saves_nothing_and_sends_nothing_to_s3(client, us
 async def test_with_no_worker_the_ai_is_offline(client, user):
     r = await client.get("/extractions/ai-status", headers=headers_for(user))
     assert r.status_code == 200
-    assert r.json() == {"online": False, "last_seen": None}
+    assert r.json() == {"online": False, "last_seen": None, "on_server": False}
 
 
 async def test_a_worker_seen_in_the_last_two_minutes_is_online(client, user):

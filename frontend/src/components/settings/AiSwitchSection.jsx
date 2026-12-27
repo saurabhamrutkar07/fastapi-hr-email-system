@@ -40,8 +40,8 @@ export default function AiSwitchSection() {
 
   return (
     <Section
-      title="AI drafts (admin)"
-      description="For everyone: Gemini writes drafts and Voyage reads jobs and resumes. Turn it off if a free limit runs out or something looks wrong."
+      title="Cloud AI (admin)"
+      description="For everyone: Gemini writes drafts, reads AI Uploads and lists job skills; Voyage reads jobs and resumes. Turn it off if a free limit runs out or something looks wrong."
       aside={status.loading ? null : badge}
     >
       <div className="flex flex-col gap-3 px-4 py-4 sm:px-5">
@@ -49,8 +49,8 @@ export default function AiSwitchSection() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-[13.5px] text-muted">
             {on
-              ? 'AI is on. Users see “Write this email with AI” on the Send page.'
-              : 'AI is off. The AI box is hidden and new vectors wait until you turn it on.'}
+              ? 'AI is on: Write with AI on the Send page, and AI Upload reads in seconds.'
+              : 'AI is off: no AI drafts or AI Uploads; new vectors and skills wait until you turn it on.'}
           </p>
           <Button variant={on ? 'secondary' : 'primary'} loading={saving} disabled={status.loading} onClick={flip}>
             {on ? 'Turn AI off' : 'Turn AI on'}

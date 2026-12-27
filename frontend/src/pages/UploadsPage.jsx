@@ -101,7 +101,9 @@ export default function UploadsPage() {
       await (tab === 'files' ? extractionsApi.uploadFiles(files) : extractionsApi.uploadText(trimmed))
       setFiles([])
       setText('')
-      setNotice('Uploaded. The AI reads it when the laptop worker is on; you’ll get an email when it’s ready to check.')
+      setNotice(ai.data?.on_server
+        ? 'Uploaded. The AI is reading it; it’ll be ready to check in a few seconds.'
+        : 'Uploaded. The AI reads it when the laptop worker is on; you’ll get an email when it’s ready to check.')
       uploads.reload()
       ai.refresh()
     } catch (err) {
