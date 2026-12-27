@@ -1,0 +1,55 @@
+{
+  "_about": "Fake JDs (made-up companies) for scripts/eval_skills.py. 'skills' = the technical skills a person reading the JD would list: languages, frameworks, libraries, databases, cloud, devops and testing tools, AI/ML. Not soft skills or ways of working (Agile, communication). A skill the app's list (app/ai/skills.py SKILLS) has is written with the list's name (PostgreSQL, REST APIs); any other skill as people write it (Spark, Jenkins).",
+  "jds": [
+    {
+      "id": "python-backend",
+      "text": "Backend Engineer (Python) - Nimbus Pay\nWe are hiring a backend engineer to build payment APIs.\nRequirements:\n- 3+ years with Python and FastAPI or Django\n- Strong SQL, PostgreSQL; Redis for caching\n- Build RESTful services and background jobs with Celery\n- Docker, AWS (Lambda, SQS)\n- Write tests with pytest\nNice to have:\n- Kafka, Kubernetes, Terraform",
+      "skills": ["Python", "FastAPI", "Django", "SQL", "PostgreSQL", "Redis", "REST APIs", "Celery", "Docker", "AWS", "AWS Lambda", "SQS", "pytest", "Kafka", "Kubernetes", "Terraform"]
+    },
+    {
+      "id": "java-spring",
+      "text": "Java Developer - Orbit Logistics\nResponsibilities: design microservices for our shipment platform.\nMust have:\n- Core Java 11+, Spring, Hibernate\n- REST API design, MySQL or Oracle\n- Messaging with RabbitMQ\n- Build pipelines in Jenkins, code on Bitbucket\n- JUnit and Mockito for unit tests\nGood to have: Angular, Docker",
+      "skills": ["Java", "Microservices", "Spring", "Hibernate", "REST APIs", "MySQL", "Oracle", "RabbitMQ", "Jenkins", "Bitbucket", "JUnit", "Mockito", "Unit testing", "Angular", "Docker"]
+    },
+    {
+      "id": "frontend-react",
+      "text": "Frontend Developer - Pixelcraft Studio\nYou will build our customer dashboard.\nSkills:\n- JavaScript (ES6+) and TypeScript\n- React with Redux Toolkit, React Query\n- HTML5, CSS3, Tailwind\n- Consume GraphQL and REST APIs\n- Testing with Jest and React Testing Library\n- Comfortable with Figma handoffs and Webpack or Vite",
+      "skills": ["JavaScript", "TypeScript", "React", "Redux", "React Query", "HTML", "CSS", "Tailwind CSS", "GraphQL", "REST APIs", "Jest", "React Testing Library", "Figma", "Webpack", "Vite"]
+    },
+    {
+      "id": "data-engineer",
+      "text": "Data Engineer - Riverbank Analytics\nBuild and run our data pipelines.\nRequirements:\n- Python and advanced SQL\n- Apache Spark (PySpark), Airflow for scheduling\n- Data warehouse: Snowflake or BigQuery\n- Pandas, NumPy for analysis\n- Cloud: GCP or AWS; raw files land in S3\n- dbt is a plus",
+      "skills": ["Python", "SQL", "Spark", "PySpark", "Airflow", "Snowflake", "BigQuery", "Pandas", "NumPy", "GCP", "AWS", "dbt"]
+    },
+    {
+      "id": "devops",
+      "text": "DevOps Engineer - Cloudnine Systems\nOwn our cloud infrastructure and release process.\nWhat you need:\n- Linux administration and Bash scripting\n- AWS (EC2, VPC, IAM) and Terraform\n- Containers: Docker, Kubernetes, Helm\n- CI/CD with GitHub Actions or Jenkins\n- Monitoring with Prometheus and Grafana\n- Nginx and basic networking",
+      "skills": ["Linux", "Bash", "AWS", "Terraform", "Docker", "Kubernetes", "Helm", "CI/CD", "GitHub Actions", "Jenkins", "Prometheus", "Grafana", "Nginx"]
+    },
+    {
+      "id": "android",
+      "text": "Android Developer - Kite Health\nBuild our patient app.\nMust have:\n- Kotlin, Android SDK, Jetpack Compose\n- MVVM, Coroutines, Room database\n- Retrofit for REST APIs\n- Firebase (Crashlytics, push notifications)\n- Publishing on Google Play\nNice to have: Java, CI with Bitrise",
+      "skills": ["Kotlin", "Android", "Jetpack Compose", "MVVM", "Coroutines", "Room", "Retrofit", "REST APIs", "Firebase", "Java", "CI/CD", "Bitrise"]
+    },
+    {
+      "id": "qa-automation",
+      "text": "QA Automation Engineer - Brightcart\nTest our e-commerce site and APIs.\nRequirements:\n- Selenium WebDriver with Java, or Playwright with TypeScript\n- API testing using Postman and Rest Assured\n- TestNG, Cucumber\n- SQL to check test data\n- Jenkins pipelines, Git",
+      "skills": ["Selenium", "Java", "Playwright", "TypeScript", "Postman", "Rest Assured", "TestNG", "Cucumber", "SQL", "Jenkins", "Git"]
+    },
+    {
+      "id": "ml-engineer",
+      "text": "Machine Learning Engineer - Sage AI Labs\nShip LLM features to production.\nYou bring:\n- Python, PyTorch or TensorFlow\n- Experience with LLMs, RAG pipelines and vector databases (pgvector, Pinecone)\n- Hugging Face Transformers, LangChain\n- Serving models with FastAPI and Docker\n- MLflow for experiment tracking",
+      "skills": ["Machine Learning", "Python", "PyTorch", "TensorFlow", "LLM", "RAG", "pgvector", "Pinecone", "Hugging Face", "LangChain", "FastAPI", "Docker", "MLflow"]
+    },
+    {
+      "id": "golang-backend",
+      "text": "Backend Developer (Go) - Streamline Media\nWrite high-traffic video services.\nRequirements:\n- 2+ years writing Go\n- gRPC and Protocol Buffers\n- PostgreSQL, Redis, Elasticsearch\n- Kafka for events\n- Kubernetes on GCP\n- Observability with OpenTelemetry",
+      "skills": ["Golang", "gRPC", "Protocol Buffers", "PostgreSQL", "Redis", "Elasticsearch", "Kafka", "Kubernetes", "GCP", "OpenTelemetry"]
+    },
+    {
+      "id": "dotnet-fullstack",
+      "text": "Full Stack .NET Developer - Harbor Insurance\nModernise our claims portal.\nSkills:\n- C# and ASP.NET Core Web API\n- Entity Framework, SQL Server\n- Angular or React on the front end\n- Azure (App Service, Functions)\n- Unit testing with xUnit\n- Node.js for small tools",
+      "skills": ["C#", "ASP.NET Core", "Entity Framework", "SQL Server", "Angular", "React", "Azure", "xUnit", "Unit testing", "Node.js"]
+    }
+  ]
+}

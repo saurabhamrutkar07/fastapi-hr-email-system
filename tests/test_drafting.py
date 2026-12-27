@@ -207,6 +207,22 @@ def test_a_real_made_up_number_is_still_caught_next_to_a_name():
     assert "'40' isn't in the pieces this sentence cites" in check_draft(body, PIECES)
 
 
+# ------------------------------------------------------------------ Step 21 t1: no number from the middle of p95 or 800ms
+
+def test_the_end_of_p95_is_not_a_number_so_a_made_up_5_is_caught():
+    pieces = [{"heading": "Experience", "text": "Cut p95 latency from 800 ms to 250 ms."},
+              {"heading": "Skills", "text": "Python, FastAPI"}]
+    body = ("I handled 5 million events a day [c1]. I work with Python [c2]. " + FILLER * 3).strip()
+    assert "'5' isn't in the pieces this sentence cites" in check_draft(body, pieces)
+
+
+def test_a_number_glued_to_its_unit_is_not_cut_short():
+    pieces = [{"heading": "Experience", "text": "Cut latency from 800 ms to 250 ms."},
+              {"heading": "Skills", "text": "Python, FastAPI"}]
+    body = ("I cut latency from 800ms to 250ms [c1]. I work with Python [c2]. " + FILLER * 3).strip()
+    assert not [p for p in check_draft(body, pieces) if "isn't in the pieces" in p]    # it used to see "80" and "25"
+
+
 def test_the_prompt_says_not_to_split_sentences_at_abbreviations():
     from app.ai.drafting import SYSTEM
     assert "Pvt. Ltd." in SYSTEM

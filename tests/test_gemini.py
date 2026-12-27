@@ -118,10 +118,20 @@ def test_missing_token_counts_become_zero(monkeypatch):
     assert reply.tokens_in == 0 and reply.tokens_out == 0
 
 
-def test_images_are_refused_for_now(monkeypatch):
-    fake_gemini(monkeypatch)
-    with pytest.raises(ValueError, match="text only"):
-        GeminiProvider(api_key="k").read("p", "r", ["aW1n"], {})
+def test_images_go_first_as_inline_png_parts_then_the_text(monkeypatch):
+    sent = fake_gemini(monkeypatch)
+    GeminiProvider(api_key="k").read("p", "the request", ["aW1nMQ==", "aW1nMg=="], {})
+    assert sent["body"]["contents"] == [{"role": "user", "parts": [
+        {"inline_data": {"mime_type": "image/png", "data": "aW1nMQ=="}},
+        {"inline_data": {"mime_type": "image/png", "data": "aW1nMg=="}},
+        {"text": "the request"},
+    ]}]
+
+
+def test_no_images_sends_only_the_text(monkeypatch):
+    sent = fake_gemini(monkeypatch)
+    GeminiProvider(api_key="k").read("p", "the request", [], {})
+    assert sent["body"]["contents"] == [{"role": "user", "parts": [{"text": "the request"}]}]
 
 
 def test_no_key_is_a_clear_error(monkeypatch):

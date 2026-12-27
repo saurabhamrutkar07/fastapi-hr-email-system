@@ -263,6 +263,7 @@ async def update_job(db: AsyncSession, job_id: int, payload, viewer: User) -> di
     job.description, job.source_url = payload.description, payload.source_url
     if job_text(job.title, job.description) != old_text:
         job.embedding, job.embedding_model = None, None      # the old vector describes the old JD; the worker makes a new one
+        job.skills, job.skills_model = None, None              # the old skills describe the old JD; the next run reads it again
     if job.description != old_jd:
         await replace_chunks(db, job.description, job_id=job.id)    # new JD = new chunks (none if it was removed)
     await db.commit()

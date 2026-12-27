@@ -23,7 +23,7 @@ const noTestMode = async () => null
 const noJob = async () => null
 
 // Pick recruiters, check the exact emails, send, and watch them go out.
-// Opened from a job's card (/send?job=12): the emails are for that job.
+// Opened from a job's card (/send?job=12), or a job picked at the top: the emails are for that job.
 export default function SendPage() {
   const { user } = useAuth()
   const setup = useSetupStatus()
@@ -34,7 +34,8 @@ export default function SendPage() {
   const testMode = useApi(user.role === 'admin' ? testModeApi.get : noTestMode)
   const [params, setParams] = useSearchParams()
   const jobId = Number(params.get('job')) || null
-  const job = useApi(() => (jobId ? jobsApi.get(jobId) : noJob()))
+  const job = useApi(() => (jobId ? jobsApi.get(jobId) : noJob()))    // the job in the link when the page opened
+  const openJobs = useApi(() => jobsApi.list('open'))                   // for the job picker
 
   const [profileId, setProfileId] = useState(null)
   const [templateId, setTemplateId] = useState(null)
@@ -54,9 +55,11 @@ export default function SendPage() {
     [testMode.data],
   )
 
-  // The job these emails are for: only while it is in the address and still open
-  const opening = jobId && job.data?.status === 'approved' ? job.data : null
-  const jobProblem = jobId && !job.loading && !opening
+  // The job these emails are for: only while it is in the address and still open.
+  // From the picker's list, or from the link (a job past the list's first 100)
+  const linked = job.data?.id === jobId && job.data?.status === 'approved' ? job.data : null
+  const opening = jobId ? (openJobs.data?.find((j) => j.id === jobId) ?? linked) : null
+  const jobProblem = jobId && !job.loading && !openJobs.loading && !opening
     ? (job.error || 'This job is no longer open.')
     : ''
 
@@ -73,7 +76,7 @@ export default function SendPage() {
   const selected = picked ?? jobPicks
 
   const recipients = (contacts.data ?? []).filter((c) => selected.has(c.id))
-  const loading = setup.loading || contacts.loading || profiles.loading || templates.loading || lastSent.loading || testMode.loading || job.loading
+  const loading = setup.loading || contacts.loading || profiles.loading || templates.loading || lastSent.loading || testMode.loading || job.loading || openJobs.loading
   const loadError = contacts.error || profiles.error || templates.error || lastSent.error || testMode.error
   const needsDetails = !profiles.loading && profiles.data?.length === 0
 
@@ -83,10 +86,16 @@ export default function SendPage() {
     lastSent.reload()
   }
 
-  // "Not for this job": the same page, for no job
-  function leaveJob() {
-    setParams({})
+  // The picker, "Not for this job" and "Send without a job": the same page, for another job or none.
+  // Ticks start again from the new job's HRs; an AI draft belongs to the old job
+  function pickJob(id) {
+    setParams(id ? { job: String(id) } : {})
     setPicked(null)
+    setUnusedDraft(null)
+  }
+
+  function leaveJob() {
+    pickJob(null)
   }
 
   return (
@@ -129,11 +138,31 @@ export default function SendPage() {
         <SendResults batch={batch} onDone={sendMore} />
       ) : (
         <>
+          {/* Pick the job first: the banner, the AI box and the ticks below follow it */}
+          <div className="rounded-xl border border-line bg-surface p-4 sm:p-5">
+            <Field id="send-job" label="Job (optional)"
+              hint={opening ? `Its HRs get ticked, and the AI can write the email for it` : 'A general email, not for one job'}>
+              <Select id="send-job" value={opening?.id ?? ''} onChange={(e) => pickJob(Number(e.target.value) || null)}>
+                <option value="">No job</option>
+                {linked && !openJobs.data?.some((j) => j.id === linked.id) && (
+                  <option value={linked.id}>{linked.title} · {linked.company}</option>
+                )}
+                {(openJobs.data ?? []).map((j) => (
+                  <option key={j.id} value={j.id}>{j.title} · {j.company} ({j.hr_count === 1 ? '1 HR' : `${j.hr_count} HRs`})</option>
+                ))}
+              </Select>
+            </Field>
+          </div>
           {opening && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary-soft bg-primary-soft px-4 py-3">
               <p className="text-[13.5px]">
-                Sending for <strong>{opening.title}</strong> at <strong>{opening.company}</strong>. Its HRs you haven’t
-                emailed yet are ticked below, and <code>{'{{ job_title }}'}</code> in your template becomes “{opening.title}”.
+                Sending for <strong>{opening.title}</strong> at <strong>{opening.company}</strong>.{' '}
+                {opening.hr_count === 0
+                  ? <>No HRs are saved for {opening.company} yet: tick anyone below, or add its HRs in HR Contacts first.</>
+                  : jobPicks.size === 0
+                    ? <>You already emailed its {opening.hr_count === 1 ? 'HR' : `${opening.hr_count} HRs`}, so nobody is ticked.</>
+                    : <>Its HRs you haven’t emailed yet are ticked below.</>}{' '}
+                <code>{'{{ job_title }}'}</code> in your template becomes “{opening.title}”.
               </p>
               <button type="button" onClick={leaveJob} className="text-[13px] font-semibold text-link hover:underline">
                 Not for this job
@@ -142,6 +171,7 @@ export default function SendPage() {
           )}
           {opening && (
             <AiDraft
+              key={opening.id}
               job={opening}
               onUse={(t) => {
                 setTemplateId(t.id)

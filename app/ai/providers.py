@@ -65,7 +65,9 @@ class GeminiProvider:
     """
     Google's Gemini over plain REST (Step 20 t8). Runs on the server, so drafts
     work with the laptop off. Free tier: Google may keep what we send, so callers
-    scrub the text first (app/ai/scrub.py). Text only for now (no images).
+    scrub the text first (app/ai/scrub.py). Images (base64 PNGs) are sent as
+    inline parts; in the app only the laptop worker reads screenshots (Ollama),
+    so Gemini sees one only in scripts/eval_extract.py (Step 21 t2).
     """
     BASE = "https://generativelanguage.googleapis.com/v1beta"
     WAITS = (5, 15, 30)                 # seconds between tries; 50 s in all stays under the 3-minute STUCK restart
@@ -82,11 +84,12 @@ class GeminiProvider:
         self.max_tokens = max_tokens    # a hard cap on the reply; a draft used 285
 
     def read(self, prompt: str, request: str, images: list[str], schema: dict) -> Reply:
-        if images:
-            raise ValueError("GeminiProvider reads text only for now")
+        # One inline picture part per screenshot (inputs.py makes them base64 PNG), then the request text
+        parts = [{"inline_data": {"mime_type": "image/png", "data": image}} for image in images]
+        parts.append({"text": request})
         body = {
             "systemInstruction": {"parts": [{"text": prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": request}]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": schema,

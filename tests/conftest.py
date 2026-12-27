@@ -58,6 +58,8 @@ import app.services.send_service as send_service  # noqa: E402
 import app.services.upload_notices as upload_notices  # noqa: E402
 import app.services.draft_service as draft_service  # noqa: E402
 import app.services.embedding_service as embedding_service  # noqa: E402
+import app.services.skills_service as skills_service  # noqa: E402
+import app.services.server_reader as server_reader  # noqa: E402
 from app.core.s3_storage import s3_storage  # noqa: E402
 from app.database.database import engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -182,12 +184,25 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr(embedding_service, "embed", voyage_off)
 
+    # Gemini skill reading (Step 21): off by default the same way, so adding a job in any
+    # test never calls the real API, even with GEMINI_API_KEY set in the terminal, and
+    # skills stay empty. tests/test_job_skills.py puts in its own fake.
+    def gemini_skills_off(title, jd, provider=None):
+        raise ValueError("Gemini is off in tests")
+
+    monkeypatch.setattr(skills_service, "read_skills", gemini_skills_off)
+
     # AI drafts (Step 20 t8): POST /drafts doesn't start writing in tests, so a draft
     # stays "queued" like before. tests/test_drafts.py calls the real writer itself.
     async def writer_off(draft_id):
         return None
 
     monkeypatch.setattr(draft_service, "write_in_background", writer_off)
+
+    # Uploads read on the server (Step 21 t8): off in tests, so an upload stays "queued"
+    # for the worker tests, even with VISION_PROVIDER=gemini in the terminal.
+    # tests/test_server_reader.py turns it on with a fake provider.
+    monkeypatch.setattr(server_reader, "reads_on_server", lambda: False)
 
     return f
 

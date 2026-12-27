@@ -2,6 +2,7 @@
 Application Entry Point (main.py)
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -33,6 +34,7 @@ from app.api.extractions import router as extractions_router
 from app.api.worker import router as worker_router
 from app.api.drafts import router as drafts_router
 from app.api.ai import router as ai_router
+from app.services import server_reader
 
 
 # ============================================================
@@ -71,6 +73,10 @@ async def lifespan(app: FastAPI):
     logger.info(
         "Application setup initiated successfully"
     )
+
+    # AI uploads that waited while the server was down (a deploy, a restart) are read now,
+    # not at the next upload (Step 21 t8). Does nothing when the laptop worker reads them.
+    waiting_uploads = asyncio.create_task(server_reader.read_waiting_uploads())
 
     # --------------------------------------------------------
     # Application runs here

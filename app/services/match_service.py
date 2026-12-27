@@ -1,6 +1,7 @@
 """
 How well my resume fits a job (Step 20 t5): from skills, not vectors (see app/ai/skills.py).
-Needs no AI and no worker: the resume's text is already in its chunks (Step 20 t2).
+The job's skills come from the AI when it has read them (Step 21), else from the plain list.
+No AI call here: the resume's text is already in its chunks (Step 20 t2) and never leaves.
 """
 
 from fastapi import HTTPException, status
@@ -28,4 +29,4 @@ async def match_for_job(db:AsyncSession, user: User, job_id:int) -> dict:
         .order_by(TextChunk.position))).all()
     resume = "\n".join(text)
 
-    return match_skills(job_text(job.title, job.description), resume)
+    return match_skills(job_text(job.title, job.description), resume, job.skills)   # None until the AI has read it

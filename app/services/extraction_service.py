@@ -1,6 +1,7 @@
 """
-AI uploads (app/api/extractions.py): screenshots, a PDF or pasted text,
-queued for the laptop worker to read.
+AI uploads (app/api/extractions.py): screenshots, a PDF or pasted text, queued
+for the AI: Gemini on the server reads it in seconds (app/services/server_reader.py,
+Step 21 t8), or the laptop worker when VISION_PROVIDER is "ollama".
 
 Who sees an upload: only the person who uploaded it, and admins. It holds the
 AI's raw result with every email, so nobody else ever sees it; approving it
@@ -36,7 +37,7 @@ from app.core.s3_storage import s3_storage
 from app.database.repositories import add_fresh_hr_contact, find_existing_contact_by_email_or_phone, get_or_create_company
 from app.models.models import Company, ExtractionJob, Job, JobContact, User, WorkerToken
 from app.schemas.extractions import ResultEdit
-from app.services import job_service
+from app.services import job_service, server_reader
 from app.services.chunk_service import replace_chunks
 
 MAX_FILE_BYTES = 5 * 1024 * 1024        # 5 MB, the same as a resume
@@ -403,7 +404,10 @@ async def reject(db: AsyncSession, extraction_id: int, reason: str, admin: User)
 
 # ---------------------------------------------------------------- is the AI on?
 async def ai_status(db: AsyncSession) -> dict:
-    """Online when a worker (not revoked) asked for work or renewed in the last 2 minutes."""
+    """Online when the server reads uploads itself (Step 21 t8), or when a worker (not revoked)
+    asked for work or renewed in the last 2 minutes."""
+    if server_reader.reads_on_server():
+        return {"online": True, "last_seen": None, "on_server": True}
     last_seen = await db.scalar(select(func.max(WorkerToken.last_used_at)).where(WorkerToken.revoked_at.is_(None)))
     online = last_seen is not None and last_seen >= datetime.now(timezone.utc) - ONLINE_WINDOW
-    return {"online": online, "last_seen": last_seen}
+    return {"online": online, "last_seen": last_seen, "on_server": False}

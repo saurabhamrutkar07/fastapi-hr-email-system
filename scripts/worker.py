@@ -57,7 +57,8 @@ def read(api: WorkerAPI, job: dict) -> dict:
     result = extract(source)
     return {"raw": result.raw, "model": result.model, "prompt_version": result.prompt_version,
             "source_kind": result.source_kind, "tokens_in": result.tokens_in,
-            "tokens_out": result.tokens_out, "seconds": result.seconds}
+            "tokens_out": result.tokens_out, "seconds": result.seconds,
+            "source_text": result.text if result.source_kind == "pdf-text" else None}
 
 
 def work_on(api: WorkerAPI, job: dict) -> None:

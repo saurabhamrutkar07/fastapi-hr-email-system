@@ -10,6 +10,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.ai.inputs import MAX_TEXT
+
 
 class WorkerFile(BaseModel):
     name: str
@@ -35,6 +37,9 @@ class WorkerResult(BaseModel):
     tokens_in: int = Field(..., ge=0)
     tokens_out: int = Field(..., ge=0)
     seconds: float = Field(..., ge=0)
+    # A text PDF's text, so the server checks every email is in it (pasted text it has already).
+    # Optional: an older worker without it still works, just without that check.
+    source_text: Optional[str] = Field(None, max_length=MAX_TEXT)
 
 
 class WorkerFailure(BaseModel):

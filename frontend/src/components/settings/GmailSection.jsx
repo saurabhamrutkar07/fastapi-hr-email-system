@@ -138,7 +138,7 @@ export default function GmailSection() {
               value={password}
               onChange={edit(setPassword, 'password')}
               aria-invalid={Boolean(fieldErrors.password)}
-              placeholder={connected ? 'Saved and hidden. Paste a new one only to replace it' : 'abcd efgh ijkl mnop'}
+              placeholder={connected ? 'Saved. Paste a new one to replace it' : 'abcd efgh ijkl mnop'}
             />
           </Field>
         </div>

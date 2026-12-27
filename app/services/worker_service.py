@@ -27,6 +27,11 @@ LEASE = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 LINK_SECONDS = 10 * 60          # how long a file's download link works
 
+# Read from a picture (a screenshot or a scanned PDF): there is no text to check the emails
+# against, and in the t2 eval Gemini dropped one letter from an email (Step 21 t8)
+PICTURES = ("images", "pdf-scan")
+CHECK_PICTURE_EMAILS = "Read from a picture: check each email against the screenshot, letter by letter."
+
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
@@ -95,8 +100,11 @@ async def save_result(db: AsyncSession, job_id: int, worker: WorkerToken, payloa
         extraction, warnings = check(payload.raw)
     except ValidationError:
         return await record_failure(db, job, "The AI's answer was not in the expected shape.")
-    if job.text:
-        warnings += not_in_text(extraction, job.text)
+    text = job.text or (payload.source_text if payload.source_kind == "pdf-text" else None)
+    if text:
+        warnings += not_in_text(extraction, text)
+    elif payload.source_kind in PICTURES and any(c.email for c in extraction.contacts):
+        warnings.append(CHECK_PICTURE_EMAILS)       # no text to check against: one wrong letter would bounce
     job.status, job.locked_at, job.finished_at = "done", None, now()
     job.raw, job.result, job.warnings = payload.raw, extraction.model_dump(), warnings
     job.model, job.prompt_version, job.source_kind = payload.model, payload.prompt_version, payload.source_kind

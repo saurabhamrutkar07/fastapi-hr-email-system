@@ -106,3 +106,4 @@ class ApprovalResult(BaseModel):
 class AiStatus(BaseModel):
     online: bool
     last_seen: Optional[datetime] = None    # when a worker last asked for work
+    on_server: bool = False                 # Gemini on the server reads uploads in seconds (Step 21 t8)

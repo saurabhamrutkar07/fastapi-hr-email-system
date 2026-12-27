@@ -3,6 +3,7 @@ import { getErrorMessage } from '../../api/client'
 import { aiApi } from '../../api/ai'
 import { draftsApi } from '../../api/drafts'
 import useApi from '../../hooks/useApi'
+import AiConsentCard from '../AiConsentCard'
 import Alert from '../Alert'
 import Button from '../Button'
 import DraftView from './DraftView'
@@ -16,6 +17,7 @@ const WAITING = ['queued', 'processing']            // the statuses that mean "n
 // Hidden while an admin has switched AI off.
 export default function AiDraft({job, onUse, onReady}) {
     const ai = useApi(aiApi.status)
+    const consent = useApi(aiApi.consent)          // my yes/no to the AI terms (Step 21 t6)
     const [draft, setDraft] = useState(null)        // the latest answer from the server
     const [error, setError] = useState('')
     const [asking, setAsking] = useState(false)
@@ -65,6 +67,9 @@ export default function AiDraft({job, onUse, onReady}) {
     // AI switched off: no box at all (the user writes the email with a template as before).
     // If the status call itself failed, show the box anyway: the server still says 503 when it's off.
     if (ai.loading || ai.data?.enabled === false) return null
+    // No yes to the AI terms yet: the terms and an I agree button instead of the draft box
+    if (consent.loading) return null
+    if (!consent.data?.granted) return <AiConsentCard onAgreed={consent.refresh} />
 
     return (
         <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 sm:p-5">
